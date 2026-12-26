@@ -79,9 +79,21 @@ namespace W2W
             }
             finally { foreach (var f in Directory.GetFiles(dir)) File.Delete(f); Directory.Delete(dir); }
         }
+        static void Menu()
+        {
+            string code; List<string> at; int port; Is(Invitation.Read("hey! ACR W2W K3F7P 192.168.1.20,100.90.1.2:27961\r\n".Substring(5), out code, out at, out port) && code == "K3F7P" && at.Count == 2 && at[1] == "100.90.1.2" && port == 27961, "invitation: read back");
+            Is(Invitation.Read("my.house.net k3f7p", out code, out at, out port) && code == "K3F7P" && at[0] == "my.house.net" && port == Wire.Port, "invitation: written by hand"); Is(!Invitation.Read("192.168.1.20", out code, out at, out port) && !Invitation.Read("", out code, out at, out port) && !Invitation.Read(null, out code, out at, out port) && !Invitation.Read("K3F7P ../x.y/z", out code, out at, out port), "invitation: anything else is refused");
+            var d = Path.GetFullPath("build\\menu"); if (Directory.Exists(d)) Directory.Delete(d, true); Directory.CreateDirectory(d + "\\net"); InGame.Start(d + "\\net"); var ui = d + "\\link\\ui.txt";
+            Func<string> says = () => { try { return File.ReadAllText(ui); } catch (IOException) { return ""; } }; Action<string> order = s => { Wait(() => !File.Exists(d + "\\link\\cmd.txt")); File.WriteAllText(d + "\\link\\cmd.tmp", s + "\n"); File.Move(d + "\\link\\cmd.tmp", d + "\\link\\cmd.txt"); };
+            Is(Wait(() => says().Contains("state|off")), "menu: starts with nothing"); order("host|Ana"); Is(Wait(() => says().Contains("state|host") && says().Contains("p|Ana|")), "menu: hosting"); order("bots|2"); Is(Wait(() => says().Contains("p|Test driver 2|")), "menu: test drivers come");
+            var mine = says().Split('\n').First(l => l.StartsWith("code|")).Substring(5); order("gap|30\nauto|0"); Is(Wait(() => says().Contains("gap|30") && says().Contains("auto|0")), "menu: rules"); order("leave"); Is(Wait(() => says().Contains("state|off")), "menu: leaving");
+            order("join|Bor|nonsense"); Is(Wait(() => says().Contains("No invitation")), "menu: a wrong invitation is explained");
+            using (var v = new Server(0, "ABCDE")) { order("join|Bor|ACR W2W ABCDE 127.0.0.1:" + v.Port); Is(Wait(() => says().Contains("state|guest") && says().Contains("p|Bor|")), "menu: joining"); order("leave"); Wait(() => says().Contains("state|off")); order("join|Bor|ACR W2W XXXXX 127.0.0.1:" + v.Port); Is(Wait(() => says().Contains("code")), "menu: a wrong code is explained"); }
+            InGame.Stop();
+        }
         public static int Main(string[] only)
         {
-            Directory.CreateDirectory("build"); var all = new Action[] { Joining, Lines, Garbage, Race, Files }.Where(t => only.Length == 0 || only.Contains(t.Method.Name)).Select(t => new Thread(() => { try { t(); } catch (Exception e) { Is(false, t.Method.Name + ": " + e); } })).ToList(); all.ForEach(t => t.Start()); all.ForEach(t => t.Join()); Console.WriteLine(_bad == 0 ? "All fine." : _bad + " failed."); return _bad;
+            Directory.CreateDirectory("build"); var all = new Action[] { Joining, Lines, Garbage, Race, Files, Menu }.Where(t => only.Length == 0 || only.Contains(t.Method.Name)).Select(t => new Thread(() => { try { t(); } catch (Exception e) { Is(false, t.Method.Name + ": " + e); } })).ToList(); all.ForEach(t => t.Start()); all.ForEach(t => t.Join()); Console.WriteLine(_bad == 0 ? "All fine." : _bad + " failed."); return _bad;
         }
     }
 }

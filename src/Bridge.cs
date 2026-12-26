@@ -1,11 +1,9 @@
-// Talks to the part inside the game through two small files that stay open, and puts that part into the game.
+// Talks to the game's Lua part through two small files that stay open. And the test drivers.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace W2W
 {
@@ -47,6 +45,7 @@ namespace W2W
         public void Write(Client c, bool host, string note) { if (++_seq == 0) _seq = 1; var b = Frame(_seq, c, host, note, ToGame); _in.Position = 0; _in.Write(b, 0, b.Length); _in.Flush(); }
         /// <summary>The road the game wrote down: a point every 3 m, in cm. Null when it isn't whole or is another stage's.</summary>
         public Road Road(string stage) { return W2W.Road.Load(Path.Combine(Dir, "road.txt"), stage); }
+        public void Clear() { lock (_in) { _in.Position = 0; _in.Write(new byte[InSize], 0, InSize); _in.Flush(); } }
         public void Dispose() { try { _in.Position = 0; _in.Write(new byte[InSize], 0, InSize); _in.Flush(); } catch (IOException) { } _in.Dispose(); _out.Dispose(); }
     }
 
@@ -75,13 +74,13 @@ namespace W2W
         public Bot(System.Net.IPEndPoint host, string code, int n, Line line, Func<FromGame> game, Func<string, Road> road)
         {
             _n = n % 3; _lane = new[] { -130.0, 130.0, 0.0 }[_n]; _game = game; _road = road; _pace = new[] { 1.0, 0.93, 1.07 }[n % 3]; _car = new[] { "SkodaFabiaRSRally2/SkodaFabiaRSRally2", "LanciaDeltaHFIntegraleEvo/LanciaDeltaHFIntegraleEvo", "SubaruImprezaS3/SubaruImprezaS3" }[n % 3];
-            _c = new Client(host, code, "Test driver " + (n + 1), true, line); _t = new System.Threading.Thread(Run) { IsBackground = true }; _t.Start();
+            _c = new Client(host, code, "Test driver " + (n + 1), true, line); _t = Safe.Thread(Run);
         }
         /// <summary>Where a grid place is on the road, in cm along it, and how far to the side. The same sums as in the game's part.</summary>
         public static double[] Grid(Road r, int slot) { return new[] { Math.Max(500, r.Line - 1200 - slot * 900.0), slot % 2 == 0 ? -90.0 : 90.0 }; }
         void Run()
         {
-            Road road = null; double s = 0, v = 0, side = 0, lane = _lane, slide = 0, last = Clock.Ms, fin = -1, yaw0 = 0; uint race = 0; string stage = "";
+            Road road = null; double s = 0, v = 0, side = 0, lane = _lane, slide = 0, rev = 1700, gas = 0, last = Clock.Ms, fin = -1, yaw0 = 0; uint race = 0; string stage = "";
             while (!_stop)
             {
                 System.Threading.Thread.Sleep(16); var now = Clock.Ms; var dt = Math.Min(0.05, (now - last) / 1000); last = now; if (dt <= 0) continue; var g = _game(); bool on = g != null && g.OnStage && g.Stage != "";
@@ -97,50 +96,11 @@ namespace W2W
                 }
                 var acc = Math.Max(-700, Math.Min(380, (want - v) * 3)); v = Math.Max(0, v + acc * dt); s += v * dt; if (s > road.Finish + end) v = 0; if (v > 100 || lane != _lane) side += Math.Max(-60 * dt, Math.Min(60 * dt, lane - side)); lane = _lane; if (fin < 0 && l.Phase != Phase.Lobby && s >= road.Finish) fin = h - go;
                 var x = road.At(s); var yaw = road.Heading(s, 250); var turn = yaw0 == 0 || dt <= 0 ? 0 : Math.IEEERemainder(yaw - yaw0, 2 * Math.PI) / dt; yaw0 = yaw; var was = slide; slide += (Math.Max(-22, Math.Min(22, turn * 180 / Math.PI * 0.7)) * Math.Min(1, v / 1200) - slide) * Math.Min(1, dt * 4); var up = Math.Atan2(road.At(s + 135)[2] - road.At(s - 135)[2], 270); double c = Math.Cos(yaw), n = Math.Sin(yaw), deg = 180 / Math.PI;
-                double kmh = v * 0.036, low = 0; int gear = 0; var tops = new[] { 55.0, 85, 115, 145, 250 }; while (gear < 4 && kmh > tops[gear]) low = tops[gear++]; var rpm = kmh < 3 ? 1700 : Math.Max(1700, 7300 * kmh / tops[gear]);
-                var o = new State { T = now, Flags = 1 }; o.Set(new[] { x[0] - n * side, x[1] + c * side, x[2], 0, yaw * deg - 90 + slide, -up * deg, v * c, v * n, v * Math.Sin(up), acc * c - v * turn * n, acc * n + v * turn * c, turn * deg + (slide - was) / dt, v < 50 ? 0 : Math.Max(-30, Math.Min(30, Math.Atan(turn * 260 / v) * deg - slide)), s, rpm, acc > 0 && v > 0 ? 1 : 0, acc < -150 ? 1 : 0 }.Select(q => (float)q).ToArray());
+                double kmh = v * 0.036, low = 0; int gear = 0; var tops = new[] { 55.0, 85, 115, 145, 250 }; while (gear < 4 && kmh > tops[gear]) low = tops[gear++]; var rpm = kmh < 3 ? 1700 : Math.Max(1700, 7300 * kmh / tops[gear]); rev += (rpm - rev) * Math.Min(1, dt * 9); gas += ((acc > 20 ? 1 : 0) - gas) * Math.Min(1, dt * 6);
+                var o = new State { T = now, Flags = 1 }; o.Set(new[] { x[0] - n * side, x[1] + c * side, x[2], 0, yaw * deg - 90 + slide, -up * deg, v * c, v * n, v * Math.Sin(up), acc * c - v * turn * n, acc * n + v * turn * c, turn * deg + (slide - was) / dt, v < 50 ? 0 : Math.Max(-30, Math.Min(30, Math.Atan(turn * 260 / v) * deg - slide)), s, rev, gas, acc < -150 ? 1 : 0 }.Select(q => (float)q).ToArray());
                 _c.Tell(_car, stage, true, race, fin); _c.Move(o);
             }
         }
         public void Dispose() { _stop = true; _t.Join(500); _c.Dispose(); }
-    }
-
-    public static class Install
-    {
-        const string Name = "ACR W2W", Note = "acrw2w-installed.txt";
-        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetProcessMitigationPolicy(IntPtr h, int policy, out uint flags, IntPtr size);
-        public static string FindGame()
-        {
-            var steam = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string; if (steam == null) return null;
-            var libs = new List<string> { steam }; var vdf = Path.Combine(steam, "steamapps", "libraryfolders.vdf"); if (File.Exists(vdf)) foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\"")) libs.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
-            return libs.Select(l => Path.Combine(l, "steamapps", "common", "Assetto Corsa Rally", "acr", "Binaries", "Win64")).FirstOrDefault(p => File.Exists(Path.Combine(p, "acr.exe")));
-        }
-        static string Mod(string game) { return Path.Combine(game, "ue4ss", "Mods", Name); }
-        static readonly string[] Lua = { "main.lua", "motion.lua" };
-        public static bool Running { get { var p = Process.GetProcessesByName("acr"); foreach (var q in p) q.Dispose(); return p.Length > 0; } }
-        public static bool InGame(string game, string home) { return game != null && File.Exists(Path.Combine(game, "dwmapi.dll")) && File.Exists(Path.Combine(Mod(game), "enabled.txt")) && Lua.All(f => { var a = Path.Combine(home, "game", Name, "Scripts", f); var b = Path.Combine(Mod(game), "Scripts", f); return File.Exists(a) && File.Exists(b) && File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b)); }); }
-        /// <summary>Puts the in-game part and, when there is none, the mod loader in place. Returns what went wrong, or "".</summary>
-        public static string Put(string game, string home, string link)
-        {
-            if (game == null) return "I can't find Assetto Corsa Rally in your Steam libraries."; if (Running) return "Close the game first."; var bad = Loader(game, home); if (bad != "") return bad; var to = Path.Combine(Mod(game), "Scripts"); Directory.CreateDirectory(to);
-            foreach (var f in Lua) File.Copy(Path.Combine(home, "game", Name, "Scripts", f), Path.Combine(to, f), true); File.WriteAllText(Path.Combine(to, "link.txt"), link.Replace('\\', '/') + "\n", Encoding.Default); File.WriteAllText(Path.Combine(Mod(game), "enabled.txt"), ""); return "";
-        }
-        static string Loader(string game, string home)
-        {
-            bool dll = File.Exists(Path.Combine(game, "ue4ss", "UE4SS.dll")) || File.Exists(Path.Combine(game, "UE4SS.dll")), door = File.Exists(Path.Combine(game, "dwmapi.dll")); if (dll && door) return "";
-            if (door) return "Another mod uses dwmapi.dll in the game's folder, so the mod loader (UE4SS) can't be put there."; var from = Path.Combine(home, "game", "loader"); var list = Path.Combine(from, "files.txt"); if (!File.Exists(list)) return "The folder game\\loader is missing. Unpack the whole zip again."; var made = new List<string>();
-            foreach (var a in File.ReadAllLines(list).Where(l => l.Contains("|")).Select(l => l.Split('|'))) { var to = Path.Combine(game, a[1]); if (File.Exists(to)) continue; Directory.CreateDirectory(Path.GetDirectoryName(to)); using (var i = new System.IO.Compression.GZipStream(File.OpenRead(Path.Combine(from, a[0])), System.IO.Compression.CompressionMode.Decompress)) using (var o = File.Create(to)) i.CopyTo(o); made.Add(a[1]); }
-            var txt = Path.Combine(game, "ue4ss", "Mods", "mods.txt"); if (!File.Exists(txt)) { File.WriteAllText(txt, ""); made.Add("ue4ss\\Mods\\mods.txt"); } File.WriteAllLines(Path.Combine(game, "ue4ss", Note), made); return "";
-        }
-        /// <summary>Takes our part out. The loader goes too, if it came from here and no other mod needs it.</summary>
-        public static string Remove(string game)
-        {
-            if (game == null || !Directory.Exists(Mod(game))) return "It isn't in the game."; if (Running) return "Close the game first.";
-            foreach (var f in Lua.Concat(new[] { "link.txt" })) File.Delete(Path.Combine(Mod(game), "Scripts", f)); File.Delete(Path.Combine(Mod(game), "enabled.txt")); foreach (var d in new[] { Path.Combine(Mod(game), "Scripts"), Mod(game) }) if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
-            var mods = Path.Combine(game, "ue4ss", "Mods"); var note = Path.Combine(game, "ue4ss", Note); if (!File.Exists(note) || Directory.GetDirectories(mods).Any(d => !Path.GetFileName(d).Equals("shared", StringComparison.OrdinalIgnoreCase))) return "Taken out of the game.";
-            foreach (var f in File.ReadAllLines(note).Concat(new[] { "ue4ss\\UE4SS.log", "ue4ss\\" + Note })) File.Delete(Path.Combine(game, f)); foreach (var d in new[] { Path.Combine(mods, "shared", "UEHelpers"), Path.Combine(mods, "shared"), mods, Path.Combine(game, "ue4ss") }) if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d); return "Taken out of the game, with the mod loader.";
-        }
-        /// <summary>Does Steam run with the Windows protection that keeps mod loaders out of the games it starts?</summary>
-        public static bool SteamHeld() { foreach (var p in Process.GetProcessesByName("steam")) using (p) { uint f; try { if (GetProcessMitigationPolicy(p.Handle, 10, out f, (IntPtr)4) && (f & 4) != 0) return true; } catch (System.ComponentModel.Win32Exception) { } catch (InvalidOperationException) { } } return false; }
     }
 }

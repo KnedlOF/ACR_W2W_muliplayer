@@ -13,6 +13,11 @@ using System.Threading;
 
 namespace W2W
 {
+    /// <summary>Threads that can't take the game down with them: this runs in the game's own process.</summary>
+    public static class Safe
+    {
+        public static Thread Thread(Action f) { var t = new Thread(() => { try { f(); } catch (Exception e) { Trace.WriteLine("ACR W2W: " + e); } }) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; t.Start(); return t; }
+    }
     public static class Clock { static readonly Stopwatch W = Stopwatch.StartNew(); public static double Ms { get { return W.Elapsed.TotalMilliseconds; } } }
 
     /// <summary>Where a car is and how it moves. Centimetres and degrees, as the game counts. T is in the host's clock, in ms.</summary>
@@ -88,7 +93,7 @@ namespace W2W
         public readonly string Code; public float Gap; public bool Auto = true; public double Lead = 12000; public readonly int Port;
         public Server(int port, string code)
         {
-            Code = code; _s = Wire.Socket(port, true); Port = ((IPEndPoint)_s.LocalEndPoint).Port; _t = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; _t.Start();
+            Code = code; _s = Wire.Socket(port, true); Port = ((IPEndPoint)_s.LocalEndPoint).Port; _t = Safe.Thread(Run);
         }
         void Send(byte[] b, EndPoint to) { try { _s.SendTo(b, to); } catch (SocketException) { } }
         void Run()
@@ -182,7 +187,7 @@ namespace W2W
         public bool Connected { get { return _token != 0 && Error == ""; } }
         public Client(IPEndPoint host, string code, string name, bool bot = false, Line line = null)
         {
-            _host = host; _code = code; _name = name; _bot = bot; _line = line; _s = Wire.Socket(0, false); if (line != null) _s.ReceiveTimeout = 1; _t = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.AboveNormal }; _t.Start();
+            _host = host; _code = code; _name = name; _bot = bot; _line = line; _s = Wire.Socket(0, false); if (line != null) _s.ReceiveTimeout = 1; _t = Safe.Thread(Run);
         }
         void Raw(byte[] b) { try { _s.SendTo(b, _host); } catch (SocketException) { } catch (ObjectDisposedException) { } }
         void Send(byte[] b) { if (_line == null) { Raw(b); return; } lock (_out) if (_rnd.NextDouble() >= _line.Loss) _out.Add(new KeyValuePair<double, byte[]>(Clock.Ms + _line.Delay + _rnd.NextDouble() * _line.Jitter, b)); }
@@ -236,6 +241,8 @@ namespace W2W
         public void Begin() { uint race; lock (_lock) race = Lobby.Race; if (Connected) for (int i = 0; i < 3; i++) Send(Wire.Pack(Wire.Kind.Begin, w => { w.Write(_token); w.Write(race); })); } // three times: the host only takes the first
         public Dictionary<int, State> Cars() { lock (_lock) return new Dictionary<int, State>(_cars); }
         public Lobby Now() { lock (_lock) return Lobby; }
+        /// <summary>The game closes: tell the host, without waiting for anything.</summary>
+        public void Goodbye() { if (_token != 0) for (int i = 0; i < 2; i++) Raw(Wire.Pack(Wire.Kind.Leave, w => w.Write(_token))); }
         public void Dispose() { if (_token != 0) for (int i = 0; i < 2; i++) Raw(Wire.Pack(Wire.Kind.Leave, w => w.Write(_token))); _stop = true; _s.Close(); _t.Join(500); }
     }
 }

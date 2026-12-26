@@ -1,11 +1,11 @@
 -- ACR W2W, the part inside Assetto Corsa Rally: shows the other players' cars on your stage and runs the start.
--- It talks to ACR W2W.exe through two small files in the folder named in link.txt. No game file is changed.
--- It only does something in Free Practice, offline, while the app is connected: nothing it does can reach the game's own leaderboards or lobbies.
+-- The network runs in the library in the net folder, inside the game too; both talk through small files in the link folder. No game file is changed.
+-- It only does something in Free Practice, offline, while you are in a race of the Wheel to Wheel page: nothing it does can reach the game's own leaderboards or lobbies.
 local U = require("UEHelpers"); local M = require("motion")
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*[/\\])") or ""
 local function log(s) print("[ACR W2W] " .. tostring(s) .. "\n") end
-local link; do local f = io.open(here .. "link.txt", "r"); if f then link = f:read("l"); f:close() end end
-if not link then log("link.txt is missing: open ACR W2W.exe and press Put in the game"); return end; link = link:gsub("[\r\n]+$", "") .. "/"
+local link = here .. "../link/"
+do local door, e = package.loadlib((here .. "../net/W2WDoor.dll"):gsub("/", "\\"), "start"); if not door then log("the net folder is missing or blocked: " .. tostring(e)); return end; door() end
 
 local G, K, KM = StaticFindObject("/Script/Engine.Default__GameplayStatics"), StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"), StaticFindObject("/Script/Engine.Default__KismetMathLibrary")
 local function ok(o) return o ~= nil and o:IsValid() end
@@ -36,6 +36,7 @@ local function tell(now, on, begin, race, finish, stage, car, f)
     local b = string.pack("<I4dBI4I4dc64c64" .. ("f"):rep(17), out_seq, now, on and 1 or 0, begin, race, finish, z(stage, 64), z(car, 64), table.unpack(f)); b = b .. ("\0"):rep(252 - #b) .. string.pack("<I4", out_seq)
     out:seek("set", 0); out:write(b); out:flush()
 end
+local menu = require("menu")(link, log, try, live)
 local ZERO = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
 
 -- ------------------------------------------------------------------ the stage
@@ -73,7 +74,7 @@ local Snd = StaticFindObject("/Script/FMODStudio.Default__FMODBlueprintStatics")
 local others = {} -- by player id
 local function turn(a) return (a + 180) % 360 - 180 end
 local function remove(c) if ok(c.actor) then pcall(function() c.actor:K2_DestroyActor() end) end; c.actor = nil; c.sound = nil; c.pivot = nil; c.pos = nil end
-local function clear() for _, c in pairs(others) do remove(c) end; others = {} end
+local function clear() local any = next(others); for _, c in pairs(others) do remove(c) end; others = {}; if any then pcall(function() StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"):CollectGarbage() end) end end -- otherwise the removed cars stay in memory
 local function ticks(a, list, on) for _, k in ipairs(list) do pcall(function() if ok(a[k]) then a[k]:SetComponentTickEnabled(on) end end) end end
 local function spot(p, up) local q = KM:Conv_RotatorToQuaternion({ Pitch = p.pitch, Yaw = p.yaw, Roll = p.roll }); return { Translation = { X = p.x, Y = p.y, Z = p.z + up }, Rotation = { X = q.X, Y = q.Y, Z = q.Z, W = q.W }, Scale3D = { X = 1, Y = 1, Z = 1 } } end
 local function room(c, p, mine, reach) -- two solid cars in one place would be thrown through the air
@@ -101,26 +102,28 @@ local function settle(c) -- a few pictures later: everything that can be seen go
             c.wheels[#c.wheels + 1] = { rim, i - 1, i % 2 == 0, i < 3 } end end
     c.arms = { a.SuspensionsMesh }; for _, w in ipairs(WHEELS) do if ok(a["Caliper_" .. w]) then c.arms[#c.arms + 1] = a["Caliper_" .. w] end end; c.pivot = pivot
 end
--- the engine: the game lets it idle, so its sound is muted and the same engine is played with the revs and the pedal of the player who drives it
-local function mute(c) -- another car here may have the same engine: it is the one that turns as fast as ours
+-- the engine: the game lets it idle, so its sound is stopped and the same engine is played with the revs and the pedal of the player who drives it
+local function silence(c) -- another car here may have the same engine: it is the one that turns as fast as ours
     local a = c.actor; local mine = pc.Pawn:GetRPMS(); local rpm = a:GetRPMS(); if rpm < 100 or math.abs(mine - rpm) < 3 then return end; local all = true
     for _, k in ipairs({ "EngineEvent", "ExhaustEvent" }) do local e = a.CarAudio[k]; if ok(e) then local done = false
-            for _, x in ipairs(Snd:FindEventInstances(a, e)) do x = x.get and x:get() or x; local u, f = {}, {}; Snd:EventInstanceGetParameterValue(x, RPM, u, f); if math.abs((u.UserValue or 0) - rpm) < 3 then Snd:EventInstanceSetVolume(x, 0); done = true end end; all = all and done end end
+            for _, x in ipairs(Snd:FindEventInstances(a, e)) do x = x.get and x:get() or x; local u, f = {}, {}; Snd:EventInstanceGetParameterValue(x, RPM, u, f); if math.abs((u.UserValue or 0) - rpm) < 3 then Snd:EventInstanceStop(x, false); done = true end end; all = all and done end end
     c.muted = all
 end
-local function sound(c, p, far)
+local LOUD = 0.6 -- three more engines at full volume are more than the mix can take
+local function sound(c, p, far, dt) -- the news comes in steps; an engine glides
+    c.rpm = c.rpm and c.rpm + (p.rpm - c.rpm) * math.min(1, dt * 14) or p.rpm; c.load = c.load and c.load + (p.gas - c.load) * math.min(1, dt * 8) or 0
     if far > 40000 then return end; local a = c.actor
-    if not c.sound then c.sound = {}; for _, k in ipairs({ "EngineEvent", "ExhaustEvent" }) do local e = a.CarAudio[k]; if ok(e) then c.sound[#c.sound + 1] = Snd:PlayEventAttached(e, c.pivot, NONE, { X = 0, Y = k == "EngineEvent" and 120 or -190, Z = 50 }, 0, true, true, true) end end end
-    for _, s in ipairs(c.sound) do if ok(s) then s:SetParameter(RPM, math.max(600, p.rpm)); s:SetParameter(LOAD, p.gas) end end
+    if not c.sound then c.sound = {}; for _, k in ipairs({ "EngineEvent", "ExhaustEvent" }) do local e = a.CarAudio[k]; if ok(e) then c.sound[#c.sound + 1] = Snd:PlayEventAttached(e, c.pivot, NONE, { X = 0, Y = k == "EngineEvent" and 120 or -190, Z = 50 }, 0, true, true, true); c.sound[#c.sound]:SetVolume(LOUD) end end end
+    for _, s in ipairs(c.sound) do if ok(s) then s:SetParameter(RPM, math.max(600, c.rpm)); s:SetParameter(LOAD, c.load) end end
 end
 local function show(c, p, dt, mine) -- all cars are pushed first and dressed afterwards: each change between the two makes the game wait for its physics
     c.p = nil;     if not c.actor then if c.failed or not room(c, p, mine) then return end; spawn(c, p); if not c.actor then return end end; local a = c.actor; if not ok(a) then remove(c); return end
-    c.age = c.age + 1; if c.age < 4 then return end; if c.age == 60 then try("hinge", function() settle(c) end) end
+    c.age = c.age + 2; if c.age < 8 then return end; if c.age == 60 then try("hinge", function() settle(c) end) end
     local l, r = a:K2_GetActorLocation(), a:K2_GetActorRotation(); local ex, ey, ez = p.x - l.X, p.y - l.Y, p.z - l.Z; local dx, dy, dz = l.X - mine.X, l.Y - mine.Y, l.Z - mine.Z; local far = math.sqrt(dx * dx + dy * dy + dz * dz); c.pos = l; c.far = far
     local loose = c.state.flags % 2 == 1; local off = turn(p.yaw - r.Yaw)
     -- lost: far away from where it should be, on its roof, or spun round by a knock
     local tilt = loose and math.max(math.abs(r.Pitch), math.abs(r.Roll)) - 30 or math.max(math.abs(turn(p.pitch - r.Pitch)), math.abs(turn(p.roll - r.Roll))); local bad = ex * ex + ey * ey > LOST ^ 2 or math.abs(ez) > (loose and 400 or 150) or tilt > 25 or math.abs(off) > 50
-    c.wrong = bad and not c.free and c.wrong + dt or 0; if c.wrong > 0.25 and room(c, p, mine) then c.wrong = 0; c.said = nil; if loose then p.pitch = 0; p.roll = 0 end; c.off = 0; if c.pivot then c.pivot:K2_SetRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end; a:SetPhysicsTransform(spot(p, loose and 30 or 3), true); a:SetVelocityCMS({ X = p.vx, Y = p.vy, Z = 0 }); return end
+    c.wrong = bad and not c.free and c.wrong + dt or 0; if c.wrong > 0.25 and room(c, p, mine) then c.wrong = 0; c.said = nil; if loose then p.pitch = 0; p.roll = 0 end; c.off = 0; c.hung = nil; if c.pivot then c.pivot:K2_SetRelativeRotation({ Pitch = 0, Yaw = 0, Roll = 0 }, false, {}, true) end; a:SetPhysicsTransform(spot(p, loose and 30 or 3), true); a:SetVelocityCMS({ X = p.vx, Y = p.vy, Z = 0 }); return end
     local px, py = ex * PULL, ey * PULL; local push = math.sqrt(px * px + py * py); if push > PUSH then px = px * PUSH / push; py = py * PUSH / push end
     c.p = p; c.turned = off; local v = a:GetVelocityCMS()
     -- a knock from another car: a pushed car would shove like a train, so for a moment the game alone decides where both go
@@ -128,20 +131,21 @@ local function show(c, p, dt, mine) -- all cars are pushed first and dressed aft
     if c.free then c.said = nil; c.free = c.free - dt; if c.free <= 0 then c.free = nil end; return end
     local vx, vy = p.vx + px, p.vy + py; a:SetVelocityCMS({ X = vx, Y = vy, Z = v.Z }); c.said = { vx, vy }
 end
-local function dress(c, dt, frame)
-    local p, a, far, off = c.p, c.actor, c.far, c.turned; if not p or not ok(a) then return end
+local function dress(c, now, turn_of, frame) -- close by every picture, further away and behind you less often
+        local p, a, far, off = c.p, c.actor, c.far, c.turned; if not p or not ok(a) then return end
+    local every = far < 1200 and 1 or far < (c.ahead and 4000 or 2000) and 2 or far < 12000 and 6 or 12; if turn_of % every ~= (every > 1 and 1 or 0) then return end; local dt = math.min(0.2, now - (c.dressed or now)); c.dressed = now
     local fine = far < (c.fine and 7000 or 6000); if fine ~= c.fine then c.fine = fine; ticks(a, FINE, fine); for _, o in ipairs(c.panels or {}) do if ok(o) then o:SetComponentTickEnabled(fine) end end end
-    if c.pivot and (far < 7000 or frame % (far < 25000 and 2 or 8) == c.id % 2) then
-        local k = far < 25000 and math.min(1, dt * (far < 7000 and 15 or 30)) or 1; c.off = turn(c.off + turn(off - c.off) * k); c.steer = c.steer + (p.steer - c.steer) * k; c.pivot:K2_SetRelativeRotation({ Pitch = 0, Yaw = c.off, Roll = 0 }, false, {}, true)
-        for _, w in ipairs(c.wheels) do
+    if c.pivot then
+        local k = math.min(1, dt * 15); c.off = turn(c.off + turn(off - c.off) * k); c.steer = c.steer + (p.steer - c.steer) * k; if math.abs(turn(c.off - (c.hung or 999))) > 0.15 then c.hung = c.off; c.pivot:K2_SetRelativeRotation({ Pitch = 0, Yaw = c.off, Roll = 0 }, false, {}, true) end
+        if far < 12000 then for _, w in ipairs(c.wheels) do
             local t = a:GetLocalWheelTransform(w[2]); local q, z = t.Rotation, t.Translation; local x, y, s, o = q.X, q.Y, q.Z, q.W
             if w[4] then local h = math.rad(c.steer) / 2; local sh, ch = math.sin(h), math.cos(h); x, y, s, o = ch * x - sh * y, ch * y + sh * x, ch * s + sh * o, ch * o - sh * s end -- turned by the steering
             if w[3] then x, y, s, o = y, -x, o, -s end -- the wheels on the right are the same ones the other way round
             w[1]:K2_SetRelativeTransform({ Translation = { X = z.X, Y = z.Y, Z = z.Z }, Rotation = { X = x, Y = y, Z = s, W = o }, Scale3D = { X = 1, Y = 1, Z = 1 } }, false, {}, true)
-        end
+        end end
         local arms = math.abs(c.off) < 4; if arms ~= c.shown then c.shown = arms; for _, o in ipairs(c.arms) do o:SetVisibility(arms, false) end end
     end
-    if c.pivot then if not c.muted and frame % 30 == c.id * 5 then try("mute", function() mute(c) end) end; try("sound", function() sound(c, p, far) end) end
+    if c.pivot then if not c.muted and frame % 30 < 2 then try("silence", function() silence(c) end) end; try("sound", function() sound(c, p, far, dt) end) end
 end
 
 -- ------------------------------------------------------------------ on the screen
@@ -173,12 +177,12 @@ local function to_grid(pawn)
     for _, c in pairs(others) do if ok(c.actor) then local l = c.actor:K2_GetActorLocation(); if (l.X - x) ^ 2 + (l.Y - y) ^ 2 < 700 ^ 2 then remove(c) end end end -- nobody may stand there
     pawn:SetPhysicsTransform({ Translation = { X = x, Y = y, Z = z + 15 }, Rotation = { X = q.X, Y = q.Y, Z = q.Z, W = q.W }, Scale3D = { X = 1, Y = 1, Z = 1 } }, true); at_i = nil; hold = { x, y, app.game + 0.5 }; log("race " .. app.race .. ": grid place " .. app.slot + 1)
 end
-local function run_race(pawn, now, l)
+local function run_race(pawn, now, l, pushing)
     app.game = now
     if race ~= app.race then race = app.race; done = -1; mark = 0; hold = nil; my_go = app.go + app.slot * app.gap; if app.phase == 1 and now < my_go - 1 then to_grid(pawn) end end
     if app.phase == 1 or app.phase == 2 then my_go = app.go + app.slot * app.gap end
     if hold then
-        if now >= my_go or app.phase == 0 then hold = nil else local v = pawn:GetVelocityCMS(); pawn:SetVelocityCMS({ X = 0, Y = 0, Z = math.min(0, v.Z) }); if now > hold[3] and (l.X - hold[1]) ^ 2 + (l.Y - hold[2]) ^ 2 > 300 ^ 2 then to_grid(pawn) end end
+        if now >= my_go or app.phase == 0 then hold = nil elseif pushing then local v = pawn:GetVelocityCMS(); pawn:SetVelocityCMS({ X = 0, Y = 0, Z = math.min(0, v.Z) }); if now > hold[3] and (l.X - hold[1]) ^ 2 + (l.Y - hold[2]) ^ 2 > 300 ^ 2 then to_grid(pawn) end end
     end
 end
 local me = {}
@@ -224,11 +228,12 @@ end
 
 -- ------------------------------------------------------------------ every picture
 local world, frame, active, slow, car, last, last_tell = "", 0, false, 0, "", 0, 0
+local turns, pushed, in_menu = 0, nil, false
 local cost, count = 0, 0
 local function leave() if active then active = false; log(string.format("off. It took %.2f ms per picture", cost / math.max(1, count) * 1000)); cost = 0; count = 0 end; clear(); if hud then pcall(function() if ok(hud.w) then hud.w:RemoveFromParent() end end); hud = nil end; hold = nil; race = nil; me = {}; at_i = nil end
 local WATCH, turn, found = { "BC_RaceEventFreePractice_C", "FSM_PlayerDrivingClient_C", "PlayerStartSequenceManager", "PlayerRacePenaltyComponent" }, 0, {} -- going through the game's objects takes time: one kind each time, in turn
-local function look(w, now) -- ten times a second: are we in a race of ours?
-    local name = w:GetFName():ToString(); if name ~= world then world = name; others = {}; hud = nil; road = {}; stage = ""; found = {}; leave() end
+local function look(w, now) -- now and then: are we in a race of ours?
+    local name = w:GetFName():ToString(); if name ~= world then world = name; others = {}; hud = nil; road = {}; stage = ""; found = {}; leave(); in_menu = menu.world(name) end
     local want = app and app.on and now - in_at < 3 and not name:find("^MainMenu") and K:IsStandalone(w); if want then turn = turn % #WATCH + 1; found[WATCH[turn]] = live(WATCH[turn]) or false; want = found[WATCH[1]] and found[WATCH[2]] end if not want then if active then leave() end; return end
     local pawn = pc.Pawn; local kind = ok(pawn) and pawn:GetClass():GetFullName():match("/Game/Data/Vehicles/([^%.]+)%.") or nil; if not kind then if active then leave() end; return end
     local dir, n = kind:match("^([^/]+)/BC_(.+)$"); car = dir and dir .. "/" .. n or ""
@@ -239,20 +244,23 @@ local function look(w, now) -- ten times a second: are we in a race of ours?
 end
 local function step()
     frame = frame + 1; if not ok(pc) then pc = U.GetPlayerController(); if not ok(pc) then return end end; local now = G:GetRealTimeSeconds(pc); local dt = math.min(0.1, now - last); if dt < 0 then in_at = now; me = {} elseif dt == 0 then return end; last = now
-    try("app", function() read_app(now) end); if now >= slow or now < slow - 1 then slow = now + 0.1; if not try("look", function() pc = U.GetPlayerController(); local w = U.GetWorld(); if ok(pc) and ok(w) then look(w, now) end end) then return end end
+    try("app", function() read_app(now) end); if now >= slow or now < slow - 1 then slow = now + (in_menu and 0.1 or 0.25); if not try("look", function() pc = U.GetPlayerController(); local w = U.GetWorld(); if ok(pc) and ok(w) then look(w, now) end end) then return end end
+    if in_menu then try("menu", function() menu.step(frame) end) end
     if not ok(pc) then return end
     if not active or not app then wants = false; if now - last_tell > 0.1 or now < last_tell then last_tell = now; try("tell", function() tell(now, false, begin, 0, -1, "", "", ZERO) end) end; return end
     local pawn = pc.Pawn; if not ok(pawn) then return end; local paused = G:IsGamePaused(pc); local l = sample(pawn, now, paused); if not me.s then return end
     if wants then wants = false; if app.host then begin = begin + 1 end end
-    try("race", function() run_race(pawn, now, l); passed(now) end)
+    turns = turns + 1; local pushing = turns % 2 == 0 or dt > 0.028 -- every change to a car makes the game wait for its physics: all of them together, every other picture
+    try("race", function() run_race(pawn, now, l, pushing); passed(now) end)
     if now - last_tell >= 0.0155 or now < last_tell then last_tell = now; local n = me.n; local steer = 0; pcall(function() local q = pawn:GetLocalWheelTransform(0).Rotation; local x, y = 1 - 2 * (q.Y * q.Y + q.Z * q.Z), 2 * (q.X * q.Y + q.W * q.Z); if x < 0 then x, y = -x, -y end; steer = math.deg(math.atan(y, x)) end) -- where the front wheel's axle really points
         local pedals = pawn:GetControlsStatus(); try("tell", function() tell(now, true, begin, race or 0, done, stage, car, { n.x, n.y, n.z, n.pitch, n.yaw, n.roll, n.vx, n.vy, n.vz, n.ax, n.ay, n.yr, steer, me.s, pawn:GetRPMS(), pedals.gas, pedals.Brake }) end) end
     try("cars", function()
-        local here_now = {}; for _, c in ipairs(app.cars) do if c.used == 2 then
+        if pushing then local dt = math.min(0.2, now - (pushed or now)); pushed = now; local here_now = {}; for _, c in ipairs(app.cars) do if c.used == 2 then
                 here_now[c.id] = true; local o = others[c.id]; if o and o.car ~= c.car then remove(o); o = nil end; if not o then o = { id = c.id, car = c.car, motion = M.new(), wheels = {} }; others[c.id] = o end
                 o.name = c.name; o.slot = c.slot; o.state = c.state; M.push(o.motion, c.state, now); local p = M.at(o.motion, now); if p then show(o, p, dt, l) else here_now[c.id] = nil end end end
-        for id, o in pairs(others) do if not here_now[id] then remove(o); others[id] = nil end end
-        for _, o in pairs(others) do dress(o, dt, frame) end
+        for id, o in pairs(others) do if not here_now[id] then remove(o); others[id] = nil end end end
+        if turns % 6 == 0 then local r = pc.PlayerCameraManager:GetCameraRotation(); local x, y = math.cos(math.rad(r.Yaw)), math.sin(math.rad(r.Yaw)); for _, o in pairs(others) do o.ahead = o.pos and (o.pos.X - l.X) * x + (o.pos.Y - l.Y) * y > 0 end end
+        for _, o in pairs(others) do dress(o, now, turns, frame) end
     end)
     try("screen", function() if hud and ok(hud.w) then draw(now, pawn) end end)
 end
