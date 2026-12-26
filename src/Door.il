@@ -1,7 +1,7 @@
 // The door from the game to .NET: a small library the mod loader can open. It loads W2WNet.dll from its own folder and starts it.
 // Written in IL because C# can't offer a function to programs that aren't .NET. ilasm comes with Windows.
 .assembly extern mscorlib { .publickeytoken = (B7 7A 5C 56 19 34 E0 89) .ver 4:0:0:0 }
-.assembly W2WDoor { .ver 0:4:0:0 }
+.assembly W2WDoor { .ver 0:5:0:0 }
 .module W2WDoor.dll
 .corflags 0x00000000
 .vtfixup [1] int64 fromunmanaged at VT_01

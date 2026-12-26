@@ -8,6 +8,7 @@ if exist %P% rmdir /s /q %P%
 mkdir "%M%\Scripts" "%M%\net"
 copy /y README.md "%M%" >nul || exit /b 1
 copy /y "game\ACR W2W\Scripts\*.lua" "%M%\Scripts" >nul || exit /b 1
+copy /y "game\ACR W2W\tile.png" "%M%" >nul || exit /b 1
 copy /y "game\ACR W2W\net\*.dll" "%M%\net" >nul || exit /b 1
 copy /y setup\setup.ps1 "%M%" >nul || exit /b 1
 copy /y setup\*.bat %P% >nul || exit /b 1

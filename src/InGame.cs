@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
 
 namespace W2W
 {
@@ -35,7 +35,7 @@ namespace W2W
                 try
                 {
                     var g = _b.Read(); var l = Client.Now();
-                    if (g != null) { _g = g; Client.Tell(g.Car, g.Stage, g.OnStage, g.Race, g.Finish); if (g.OnStage) Client.Move(g.S); if (_first) { _first = false; _key = g.BeginKey; } else if (g.BeginKey != _key) { _key = g.BeginKey; if (Server != null) Client.Begin(); } }
+                    if (g != null) { _g = g; Client.Tell(g.Car, g.Stage, g.OnStage, g.Race, g.Finish, g.Splits); if (g.OnStage) Client.Move(g.S); if (_first) { _first = false; _key = g.BeginKey; } else if (g.BeginKey != _key) { _key = g.BeginKey; if (Server != null) Client.Begin(); } }
                     else if (!_b.GameThere) Client.Tell("", "", false, l.Race, -1);
                     if (Clock.Ms > note) { note = Clock.Ms + 250; says = Note(); } if (Clock.Ms > next) { next = Clock.Ms + 7; _b.Write(Client, Server != null, says); }
                 }
@@ -72,7 +72,7 @@ namespace W2W
 
     public static class InGame
     {
-        static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = "", _found = "", _at = ""; static int _bots; static bool _connecting, _started;
+        static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = "", _found = "", _at = ""; static int _bots; static bool _public; static bool _connecting, _started;
         public static void Start(string net)
         {
             if (_started) return; _started = true; _dir = Path.GetFullPath(Path.Combine(net, "..", "link")); Directory.CreateDirectory(_dir); foreach (var f in new[] { "cmd.txt", "cmd.tmp", "ui.txt" }) File.Delete(Path.Combine(_dir, f));
@@ -94,20 +94,24 @@ namespace W2W
                 Thread.Sleep(40);
             }
         }
-        static void End() { var s = _s; _s = null; _bots = 0; if (s != null) s.Dispose(); }
+        static void End() { var s = _s; _s = null; _bots = 0; _public = false; if (s != null) s.Dispose(); }
         static void Do(string[] a)
         {
-            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note") _said = "";
+            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note" && a[0] != "stage") _said = "";
             switch (a[0])
             {
                 case "host": if (_s == null) Host(at(1)); break;
                 case "join": if (_s == null) Join(at(2) != "" ? at(2) : Clip(null), at(1)); break;
                 case "leave": End(); break;
                 case "look": { string code; List<string> at_; int port; _found = Invitation.Read(Clip(null), out code, out at_, out port) ? string.Join(",", at_) + (port == Wire.Port ? "" : ":" + port) + "|" + code : ""; } break; // an invitation in the clipboard fills in the join page
-                case "copy": if (v != null) { Clip(_invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
+                case "public": if (v != null) { _public = n == 1; if (_public && (v.Public == "" || v.Public == "?")) v.AskPublic(); } break;
+                case "order": if (v != null) v.Order = Math.Max(0, Math.Min(2, n)); break;
+                case "up": if (v != null) v.Up(n); break;
+                case "stage": if (v != null) v.Pick(at(1)); break;
+                case "copy": if (v != null) { Clip(_public && v.Public.Contains(".") ? _invite.Replace("ACR W2W " + v.Code + " ", "ACR W2W " + v.Code + " " + v.Public + ",") : _invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
                 case "auto": if (v != null) v.Auto = n == 1; break;
                 case "gap": if (v != null) v.Gap = Math.Max(0, Math.Min(120, n)); break;
-                case "bots": if (v != null) { _bots = Math.Max(0, Math.Min(3, n)); _s.SetBots(_bots, at(2) == "bad" ? new Line { Delay = 55, Jitter = 25, Loss = 0.03 } : new Line { Delay = 12, Jitter = 5, Loss = 0.002 }); } break;
+                case "bots": if (v != null) { for (int i = 0; i < 100 && !_s.Client.Connected; i++) Thread.Sleep(10); /* the host has the first seat */ _bots = Math.Max(0, Math.Min(3, n)); _s.SetBots(_bots, at(2) == "bad" ? new Line { Delay = 55, Jitter = 25, Loss = 0.03 } : new Line { Delay = 12, Jitter = 5, Loss = 0.002 }); } break;
                 case "start": if (v != null) { var w = v.Waiting(); if (w != "") _said = w; else v.Start(); } break;
             }
         }
@@ -146,8 +150,8 @@ namespace W2W
             var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\n" + (_found == "" ? "" : "found|" + _found + "\n"));
             if (s != null)
             {
-                var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\nbots|" + _bots + "\n");
-                foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "\n");
+                var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\norder|" + v.Order + "\npub|" + (_public ? v.Public : "") + "\nport|" + v.Port + "\nbots|" + _bots + "\n");
+                foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "|" + p.Id + "\n"); if (l.Stage != "") t.Append("stage|" + l.Stage + "\n");
             }
             t.Append("end\n"); var x = t.ToString(); if (x == _last) return; File.WriteAllText(Path.Combine(_dir, "ui.txt"), x, new UTF8Encoding(false)); _last = x;
         }
