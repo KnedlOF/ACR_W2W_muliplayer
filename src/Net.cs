@@ -18,14 +18,15 @@ namespace W2W
     /// <summary>Where a car is and how it moves. Centimetres and degrees, as the game counts. T is in the host's clock, in ms.</summary>
     public struct State
     {
-        public uint Seq; public double T; public float X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S; public byte Flags; // 1: follow the ground (test cars)
+        public uint Seq; public double T; public float X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S, Rpm, Gas, Brake; public byte Flags; // 1: only knows the middle of the road (test cars)
         public void Write(BinaryWriter w) { w.Write(Seq); w.Write(T); foreach (var f in Floats()) w.Write(f); w.Write(Flags); }
-        public float[] Floats() { return new[] { X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S }; }
+        public float[] Floats() { return new[] { X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S, Rpm, Gas, Brake }; }
+        public const int Count = 17;
         public static State Read(BinaryReader r)
         {
-            var s = new State(); s.Seq = r.ReadUInt32(); s.T = r.ReadDouble(); var f = new float[14]; for (int i = 0; i < 14; i++) f[i] = r.ReadSingle(); s.Flags = r.ReadByte(); s.Set(f); return s;
+            var s = new State(); s.Seq = r.ReadUInt32(); s.T = r.ReadDouble(); var f = new float[Count]; for (int i = 0; i < Count; i++) f[i] = r.ReadSingle(); s.Flags = r.ReadByte(); s.Set(f); return s;
         }
-        public void Set(float[] f) { X = f[0]; Y = f[1]; Z = f[2]; Pitch = f[3]; Yaw = f[4]; Roll = f[5]; Vx = f[6]; Vy = f[7]; Vz = f[8]; Ax = f[9]; Ay = f[10]; YawRate = f[11]; Steer = f[12]; S = f[13]; }
+        public void Set(float[] f) { X = f[0]; Y = f[1]; Z = f[2]; Pitch = f[3]; Yaw = f[4]; Roll = f[5]; Vx = f[6]; Vy = f[7]; Vz = f[8]; Ax = f[9]; Ay = f[10]; YawRate = f[11]; Steer = f[12]; S = f[13]; Rpm = f[14]; Gas = f[15]; Brake = f[16]; }
         /// <summary>Numbers from another PC go straight into the game, so nonsense is dropped here.</summary>
         public bool Sane() { if (double.IsNaN(T) || double.IsInfinity(T)) return false; foreach (var f in Floats()) if (float.IsNaN(f) || Math.Abs(f) > 1e7f) return false; return Math.Abs(Vx) < 15000 && Math.Abs(Vy) < 15000 && Math.Abs(Vz) < 15000; }
     }
@@ -62,7 +63,7 @@ namespace W2W
 
     public static class Wire
     {
-        public const int Most = 4, Port = 27960; public const byte Version = 1;
+        public const int Most = 4, Port = 27960; public const byte Version = 2;
         public enum Kind : byte { Join = 1, Welcome, Refuse, Ping, Pong, State, Lobby, Info, Leave, Begin }
         public static byte[] Pack(Kind k, Action<BinaryWriter> body) { var m = new MemoryStream(); var w = new BinaryWriter(m, Encoding.UTF8); w.Write((byte)'W'); w.Write((byte)'2'); w.Write(Version); w.Write((byte)k); if (body != null) body(w); w.Flush(); return m.ToArray(); }
         /// <summary>null when it isn't ours. A different version is still opened, so the host can say so.</summary>

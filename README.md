@@ -1,8 +1,10 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.1. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.2. No game file is changed.
 
-**The cars don't touch yet.** You drive through each other; a car that is inside yours disappears for that moment.
+The others drive with the game's own physics: suspension, tyres on the ground, dust, leaves, mud and damage. **The cars are solid: you can hit each other.** Over the internet each of you sees a knock a little differently.
+
+What the game doesn't allow is a second driver at the pedals. So the others' cars are guided to where they really are, their brake lights stay off, and the driver's hands don't move.
 
 ## Install (everybody)
 
@@ -38,6 +40,8 @@ Host a race and set **Test drivers** to 1, 2 or 3. **over a bad connection** add
 
 ## If something is off
 
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.2 and 0.1 don't work together.
+- **It runs slower with others close by:** real physics costs something. Three cars around you took about a third of the frame rate when we tried it.
 - **"The mod in it doesn't answer":** close Steam, open it from its own shortcut, and start the game again.
 - **"No answer from the host":** wrong address, or the host's firewall or router blocks the port.
 - **You don't see somebody:** they are on another stage, or not in Free Practice.

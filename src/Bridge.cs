@@ -29,7 +29,7 @@ namespace W2W
             _out.Position = 0; int n = 0, k; while (n < OutSize && (k = _out.Read(_b, n, OutSize - n)) > 0) n += k; if (n < OutSize) return null;
             var seq = BitConverter.ToUInt32(_b, 0); if (seq == 0 || seq == _seen || BitConverter.ToUInt32(_b, OutSize - 4) != seq) return null; _seen = seq; var now = Clock.Ms; _last = now;
             var g = new FromGame { Seq = seq, Arrived = now, Time = BitConverter.ToDouble(_b, 4), OnStage = _b[12] == 1, BeginKey = BitConverter.ToUInt32(_b, 13), Race = BitConverter.ToUInt32(_b, 17), Finish = BitConverter.ToDouble(_b, 21), Stage = Text.Id(Str(_b, 29, 64)), Car = Text.Id(Str(_b, 93, 64)) };
-            var f = new float[14]; for (int i = 0; i < 14; i++) f[i] = BitConverter.ToSingle(_b, 157 + i * 4); g.S.Set(f);
+            var f = new float[State.Count]; for (int i = 0; i < State.Count; i++) f[i] = BitConverter.ToSingle(_b, 157 + i * 4); g.S.Set(f);
             // the game's clock against ours: the quickest answer of the last seconds is the truest
             var d = now - g.Time * 1000; if (_offs.Count > 0 && Math.Abs(d - _off) > 1000) _offs.Clear(); _offs.Enqueue(new[] { now, d }); while (now - _offs.Peek()[0] > 3000) _offs.Dequeue(); _off = _offs.Min(x => x[1]); g.S.T = g.Time * 1000 + _off; return g;
         }
@@ -67,32 +67,38 @@ namespace W2W
         public double Bend(double s) { var d = Heading(s + 500) - Heading(s - 500); return Math.Abs(Math.IEEERemainder(d, 2 * Math.PI)) / 1000; } // 1/cm
     }
 
-    /// <summary>A test driver: another player over a real connection, only without a person. It drives the middle of the road.</summary>
+    /// <summary>A test driver: another player over a real connection, only without a person. It keeps to its own side of the road.</summary>
     public class Bot : IDisposable
     {
-        readonly Client _c; readonly System.Threading.Thread _t; volatile bool _stop; readonly Func<FromGame> _game; readonly Func<string, Road> _road; readonly double _pace; readonly string _car;
+        readonly Client _c; readonly System.Threading.Thread _t; volatile bool _stop; readonly Func<FromGame> _game; readonly Func<string, Road> _road; readonly double _pace, _lane; readonly int _n; readonly string _car;
         public Client Client { get { return _c; } }
         public Bot(System.Net.IPEndPoint host, string code, int n, Line line, Func<FromGame> game, Func<string, Road> road)
         {
-            _game = game; _road = road; _pace = new[] { 1.0, 0.93, 1.07 }[n % 3]; _car = new[] { "SkodaFabiaRSRally2/SkodaFabiaRSRally2", "LanciaDeltaHFIntegraleEvo/LanciaDeltaHFIntegraleEvo", "SubaruImprezaS3/SubaruImprezaS3" }[n % 3];
+            _n = n % 3; _lane = new[] { -130.0, 130.0, 0.0 }[_n]; _game = game; _road = road; _pace = new[] { 1.0, 0.93, 1.07 }[n % 3]; _car = new[] { "SkodaFabiaRSRally2/SkodaFabiaRSRally2", "LanciaDeltaHFIntegraleEvo/LanciaDeltaHFIntegraleEvo", "SubaruImprezaS3/SubaruImprezaS3" }[n % 3];
             _c = new Client(host, code, "Test driver " + (n + 1), true, line); _t = new System.Threading.Thread(Run) { IsBackground = true }; _t.Start();
         }
         /// <summary>Where a grid place is on the road, in cm along it, and how far to the side. The same sums as in the game's part.</summary>
         public static double[] Grid(Road r, int slot) { return new[] { Math.Max(500, r.Line - 1200 - slot * 900.0), slot % 2 == 0 ? -90.0 : 90.0 }; }
         void Run()
         {
-            Road road = null; double s = 0, v = 0, side = 0, last = Clock.Ms, fin = -1, yaw0 = 0; uint race = 0; string stage = "";
+            Road road = null; double s = 0, v = 0, side = 0, lane = _lane, slide = 0, last = Clock.Ms, fin = -1, yaw0 = 0; uint race = 0; string stage = "";
             while (!_stop)
             {
                 System.Threading.Thread.Sleep(16); var now = Clock.Ms; var dt = Math.Min(0.05, (now - last) / 1000); last = now; if (dt <= 0) continue; var g = _game(); bool on = g != null && g.OnStage && g.Stage != "";
-                if (on && (road == null || g.Stage != stage)) { road = _road(g.Stage); stage = g.Stage; if (road != null) { var p = Grid(road, 3); s = p[0]; side = p[1]; v = 0; } } if (!on) road = null;
+                if (on && (road == null || g.Stage != stage)) { road = _road(g.Stage); stage = g.Stage; if (road != null) { s = road.Line + 1500 + _n * 900; side = _lane; v = 0; } } if (!on) road = null;
                 var l = _c.Now(); var me = l.Of(_c.Id); if (road == null || me == null) { _c.Tell(_car, stage, false, l.Race, -1); continue; }
                 if (l.Race != race) { race = l.Race; fin = -1; var p = Grid(road, me.Slot); s = p[0]; side = p[1]; v = 0; yaw0 = 0; }
-                double go = l.Go + me.Slot * l.Gap * 1000, h = _c.HostNow, want = 0;
-                if (l.Phase != Phase.Lobby && h >= go + 350 && s < road.Finish + 6000) { want = 3300 * _pace; for (double a = 0; a < 9000; a += 500) { var b = road.Bend(s + a); if (b > 1e-6) want = Math.Min(want, Math.Sqrt(Math.Pow(Math.Sqrt(620 * _pace / b), 2) + 2 * 500 * a)); } }
-                var acc = Math.Max(-700, Math.Min(380, (want - v) * 3)); v = Math.Max(0, v + acc * dt); s += v * dt; if (s > road.Finish + 6000) v = 0; if (fin < 0 && l.Phase != Phase.Lobby && s >= road.Finish) fin = h - go;
-                var x = road.At(s); var yaw = road.Heading(s, 250); var turn = yaw0 == 0 || dt <= 0 ? 0 : Math.IEEERemainder(yaw - yaw0, 2 * Math.PI) / dt; yaw0 = yaw; var up = Math.Atan2(road.At(s + 135)[2] - road.At(s - 135)[2], 270); double c = Math.Cos(yaw), n = Math.Sin(yaw), deg = 180 / Math.PI;
-                var o = new State { T = now, Flags = 1 }; o.Set(new[] { x[0] - n * side, x[1] + c * side, x[2], 0, yaw * deg - 90, -up * deg, v * c, v * n, v * Math.Sin(up), acc * c - v * turn * n, acc * n + v * turn * c, turn * deg, v < 50 ? 0 : Math.Max(-30, Math.Min(30, Math.Atan(turn * 260 / v) * deg)), s }.Select(q => (float)q).ToArray());
+                double go = l.Go + me.Slot * l.Gap * 1000, h = _c.HostNow, want = 0, end = 6000 - _n * 900;
+                if (l.Phase != Phase.Lobby && h >= go + 350 && s < road.Finish + end) { want = 3300 * _pace; for (double a = 0; a < 9000; a += 500) { var b = road.Bend(s + a); if (b > 1e-6) want = Math.Min(want, Math.Sqrt(Math.Pow(Math.Sqrt(620 * _pace / b), 2) + 2 * 500 * a)); } }
+                foreach (var o_ in _c.Cars().Values) // the cars are solid: stay behind a slower one until there is room beside it
+                {
+                    var gap = o_.S - s; if (gap <= 0 || gap > 1500 + v * 1.5) continue; var q = road.At(o_.S); var a = road.Heading(o_.S, 250); var at = (o_.Y - q[1]) * Math.Cos(a) - (o_.X - q[0]) * Math.Sin(a); if (Math.Abs(at) > 500) continue;
+                    if (gap < 1500 + v * 0.5) lane = at > 0 ? at - 230 : at + 230; if (Math.Abs(at - side) < 210) want = Math.Min(want, Math.Max(0, Math.Sqrt(o_.Vx * o_.Vx + o_.Vy * o_.Vy) + (gap - 700) * 0.8));
+                }
+                var acc = Math.Max(-700, Math.Min(380, (want - v) * 3)); v = Math.Max(0, v + acc * dt); s += v * dt; if (s > road.Finish + end) v = 0; if (v > 100 || lane != _lane) side += Math.Max(-60 * dt, Math.Min(60 * dt, lane - side)); lane = _lane; if (fin < 0 && l.Phase != Phase.Lobby && s >= road.Finish) fin = h - go;
+                var x = road.At(s); var yaw = road.Heading(s, 250); var turn = yaw0 == 0 || dt <= 0 ? 0 : Math.IEEERemainder(yaw - yaw0, 2 * Math.PI) / dt; yaw0 = yaw; var was = slide; slide += (Math.Max(-22, Math.Min(22, turn * 180 / Math.PI * 0.7)) * Math.Min(1, v / 1200) - slide) * Math.Min(1, dt * 4); var up = Math.Atan2(road.At(s + 135)[2] - road.At(s - 135)[2], 270); double c = Math.Cos(yaw), n = Math.Sin(yaw), deg = 180 / Math.PI;
+                double kmh = v * 0.036, low = 0; int gear = 0; var tops = new[] { 55.0, 85, 115, 145, 250 }; while (gear < 4 && kmh > tops[gear]) low = tops[gear++]; var rpm = kmh < 3 ? 1700 : Math.Max(1700, 7300 * kmh / tops[gear]);
+                var o = new State { T = now, Flags = 1 }; o.Set(new[] { x[0] - n * side, x[1] + c * side, x[2], 0, yaw * deg - 90 + slide, -up * deg, v * c, v * n, v * Math.Sin(up), acc * c - v * turn * n, acc * n + v * turn * c, turn * deg + (slide - was) / dt, v < 50 ? 0 : Math.Max(-30, Math.Min(30, Math.Atan(turn * 260 / v) * deg - slide)), s, rpm, acc > 0 && v > 0 ? 1 : 0, acc < -150 ? 1 : 0 }.Select(q => (float)q).ToArray());
                 _c.Tell(_car, stage, true, race, fin); _c.Move(o);
             }
         }

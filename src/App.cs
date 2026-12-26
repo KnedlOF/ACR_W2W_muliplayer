@@ -11,7 +11,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
 
 namespace W2W
 {
@@ -58,7 +58,7 @@ namespace W2W
         readonly TextBox _name, _addr, _code, _port; readonly Button _host, _join, _leave, _start, _put, _copy; readonly Label _state, _list, _where; readonly NumericUpDown _gap, _bots; readonly CheckBox _auto, _bad; readonly Panel _before, _during;
         public Main(string[] args)
         {
-            Text = "ACR W2W 0.1 - wheel to wheel"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Back; ForeColor = Fore; Font = new Font("Segoe UI", 10); ClientSize = new Size(620, 500); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; AutoScaleMode = AutoScaleMode.Dpi;
+            Text = "ACR W2W 0.2 - wheel to wheel"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Back; ForeColor = Fore; Font = new Font("Segoe UI", 10); ClientSize = new Size(620, 500); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; AutoScaleMode = AutoScaleMode.Dpi;
             _set = Path.Combine(_home, "settings.txt"); _b = new Bridge(Path.Combine(_home, "link")); var set = File.Exists(_set) ? File.ReadAllLines(_set) : new string[0]; Func<int, string, string> had = (i, d) => set.Length > i ? set[i] : d;
             Add(this, new Label { Text = "WHEEL TO WHEEL", Font = new Font("Segoe UI", 18, FontStyle.Bold), AutoSize = true }, 20, 14); Add(this, new Label { Text = "Up to 4 cars on one stage. One of you hosts.", ForeColor = Dim, AutoSize = true }, 23, 50);
             _put = Btn(this, "Put in the game", 430, 22, 170, false); _put.Click += (o, e) => { var at = Install.FindGame(); if (Install.InGame(at, _home)) { Say(Install.Remove(at)); return; } var bad = Install.Put(Install.FindGame(), _home, _b.Dir); if (bad != "") Say(bad); else Say("Done. Now start the game from Steam."); };

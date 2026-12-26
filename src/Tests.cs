@@ -15,7 +15,7 @@ namespace W2W
         static void Is(bool good, string what) { lock (L) { Console.WriteLine((good ? "ok   " : "FAIL ") + what); if (!good) _bad++; } }
         static bool Wait(Func<bool> f, int ms = 4000) { var t = Clock.Ms + ms; while (Clock.Ms < t) { if (f()) return true; Thread.Sleep(5); } return f(); }
         static IPEndPoint To(Server s) { return new IPEndPoint(IPAddress.Loopback, s.Port); }
-        static State At(double t, float x) { var s = new State { T = t }; s.Set(new float[] { x, 2, 3, 4, 5, 6, 700, 8, 9, 10, 11, 12, 13, 14 }); return s; }
+        static State At(double t, float x) { var s = new State { T = t }; s.Set(new float[] { x, 2, 3, 4, 5, 6, 700, 8, 9, 10, 11, 12, 13, 14, 5000, 0.5f, 0.25f }); return s; }
 
         static void Joining()
         {
