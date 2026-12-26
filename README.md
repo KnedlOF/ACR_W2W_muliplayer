@@ -8,15 +8,15 @@ What the game doesn't allow is a second driver at the pedals. So the others' car
 
 ## Install (everybody)
 
-1. In Steam: right-click the game > **Manage > Browse local files**, then open `acr\Binaries\Win64`.
-2. With the game closed, unpack the zip **into that folder**. `dwmapi.dll` ends up next to `acr.exe`.
-3. Start the game from Steam as always. There is no extra program to open.
+Download [ACR_W2W.zip](https://github.com/KnedlOF/ACR_W2W_muliplayer/raw/main/ACR_W2W.zip), close the game, then pick one way:
 
-Already have UE4SS, for example from ACR Recce? Then only take the folder `ue4ss\Mods\ACR W2W` from the zip.
+**With the installer:** unpack the zip anywhere and double-click `Install.bat`. It finds the game through Steam, adds the mod loader (UE4SS) if you have none, and leaves your other mods alone. If Windows warns about it, choose **More info > Run anyway**.
 
-Coming from 0.2: replace the folder `ACR W2W` with the new one. The old `ACR W2W.exe` isn't needed any more.
+**By hand:** in Steam, right-click the game > **Manage > Browse local files**, open `acr\Binaries\Win64` and unpack the zip into that folder. `dwmapi.dll` ends up next to `acr.exe`. If you already have UE4SS, for example from ACR Recce, only take the folder `ue4ss\Mods\ACR W2W`.
 
-To remove it, delete `ue4ss\Mods\ACR W2W`. Without other mods you can delete `dwmapi.dll` and the `ue4ss` folder too.
+Then start the game from Steam as always. There is no extra program to open. A newer version installs the same way, over the old one.
+
+To remove it, close the game and open `Uninstall.bat`, or delete `ue4ss\Mods\ACR W2W`. The mod loader stays, because other mods may use it.
 
 ## Race
 
@@ -56,4 +56,4 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## For developers
 
-`build.bat` builds the network library with the compilers that come with Windows, `test.bat` runs the checks, `package.bat` makes the zip. `src\Net.cs` is the network, `src\Bridge.cs` the link to the game, `src\InGame.cs` what the menu orders, `src\Door.il` how the game opens the library, `game\ACR W2W\Scripts` the part inside the game. UE4SS in `game\loader` is by its own authors, under the MIT License.
+`build.bat` builds the network library with the compilers that come with Windows, `test.bat` runs the checks, `package.bat` makes the zip, `setup` holds its installer. `src\Net.cs` is the network, `src\Bridge.cs` the link to the game, `src\InGame.cs` what the menu orders, `src\Door.il` how the game opens the library, `game\ACR W2W\Scripts` the part inside the game. UE4SS in `game\loader` is by its own authors, under the MIT License.
