@@ -39,46 +39,68 @@ return function(link, log, try, live)
         local x = tile.TextBlock:GetParent(); while ok(x) and x:GetFName():ToString() ~= "TextBorder" do x = x:GetParent() end; if ok(x) then x:SetBrushColor({ R = 0.01, G = 0, B = 0.01, A = 0.35 }) end; tile.ButtonImage:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = 1 })
     end
 
-    local function close() local p = page; page = nil; if not p then return end; if ok(p.all) then p.all:RemoveFromParent() end; if ok(p.menu) then p.menu:SetVisibility(4) end; if ok(tile) then tile:SetKeyboardFocus() end end
+    local quiet = false
+    local function hush(on, box) -- while you type, the letters must not reach the game's own menu: H hides it, Y leaves the game
+        if on == quiet then return end; quiet = on; local lib, who = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"), live("BC_MainPlayerController_C"); if not who then return end
+        if on then lib:SetInputMode_UIOnlyEx(who, box, 0, false) else lib:SetInputMode_GameAndUIEx(who, nil, 0, false, false); who.bShowMouseCursor = true end
+    end
+    local function close() local p = page; page = nil; try("typing", function() hush(false) end); if not p then return end; if ok(p.all) then p.all:RemoveFromParent() end; if ok(p.menu) then p.menu:SetVisibility(4) end; if ok(tile) then tile:SetKeyboardFocus() end end
     local function build()
-        local m = live("WB_MainMenu_C"); if not m then return end; local tree = m.WidgetTree; local font = StaticFindObject(FONT); local all = make("CanvasPanel", tree); local q = { m = m, menu = m.MenuContentCanvas, all = all, rows = {}, people = {}, dirty = true }
+        local m = live("WB_MainMenu_C"); if not m then return end; local tree = m.WidgetTree; local font = StaticFindObject(FONT); local all = make("CanvasPanel", tree); local q = { m = m, menu = m.MenuContentCanvas, all = all, rows = {}, people = {}, box = {}, dirty = true }
         if not ok(q.menu) then q.menu = tree.RootWidget:GetChildAt(0) end; local function full(s) s:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } }); s:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 }) end
         local s = tree.RootWidget:AddChildToCanvas(all); full(s); s:SetZOrder(50); local back = make("Border", tree); back:SetBrushColor(rgb(DARK, 0.86)); full(all:AddChildToCanvas(back))
         local function put(x, y, w, h, c) local z = all:AddChildToCanvas(c); z:SetPosition({ X = x, Y = y }); z:SetSize({ X = w, Y = h }); return c end
         local function text(x, y, w, size, c, just) local t = make("TextBlock", tree); if ok(font) then t.Font.FontObject = font end; t.Font.Size = size; t:SetJustification(just or 0); t:SetColorAndOpacity({ SpecifiedColor = rgb(c), ColorUseRule = 0 }); t:SetVisibility(3); return put(x, y, w, size * 2, t) end
-        text(100, 70, 1200, 34, WHITE):SetText(FText("WHEEL TO WHEEL")); q.head = text(100, 130, 1720, 19, { 0.75, 0.75, 0.75 }); q.said = text(100, 176, 1720, 19, AMBER); q.who = text(880, 226, 900, 17, WHITE)
+        text(100, 70, 1200, 34, WHITE):SetText(FText("WHEEL TO WHEEL")); q.head = text(100, 130, 1720, 19, { 0.75, 0.75, 0.75 }); q.said = text(100, 176, 1720, 19, AMBER); q.who = text(880, 446, 900, 17, WHITE)
         for i = 1, ROWS do
             local y = 226 + (i - 1) * 88; local r = { back = make("Border", tree), edge = make("Border", tree), b = make("Button", tree) }; put(100, y, 720, 80, r.back); put(100, y, 6, 80, r.edge); r.title = text(126, y + 7, 500, 22, WHITE); r.about = text(126, y + 45, 680, 14, GREY); r.mark = text(520, y + 18, 280, 22, WHITE, 2)
             r.b:SetBackgroundColor({ R = 0, G = 0, B = 0, A = 0 }); put(100, y, 720, 80, r.b); q.rows[i] = r
         end
-        for i = 1, 4 do local y = 266 + (i - 1) * 88; local r = { back = make("Border", tree) }; r.back:SetBrushColor(rgb(DARK, 0.7)); put(880, y, 940, 80, r.back); r.name = text(906, y + 7, 600, 22, WHITE); r.about = text(906, y + 45, 880, 14, GREY); r.ping = text(1500, y + 18, 296, 19, GREY, 2); q.people[i] = r end
+        for i = 1, 2 do local y = 226 + (i - 1) * 88; local b = make("EditableTextBox", tree); if ok(font) then pcall(function() b.WidgetStyle.TextStyle.Font.FontObject = font; b.WidgetStyle.TextStyle.Font.Size = 24 end) end; pcall(function() b.WidgetStyle.FocusedForegroundColor = { SpecifiedColor = { R = 0.01, G = 0.01, B = 0.015, A = 1 }, ColorUseRule = 0 } end); b:SetForegroundColor({ R = 0.01, G = 0.01, B = 0.015, A = 1 }); pcall(function() b.ClearKeyboardFocusOnCommit = false; b.SelectAllTextWhenFocused = true end); b:SetHintText(FText(i == 1 and "192.168.1.20" or "K3F7P")); put(330, y + 12, 474, 56, b); b:SetVisibility(1); q.box[i] = b end
+        q.card = make("Border", tree); q.card:SetBrushColor(rgb(DARK, 0.85)); put(880, 226, 940, 200, q.card); q.t1 = text(906, 236, 420, 15, GREY); q.ip = text(906, 262, 560, 34, WHITE); q.t2 = text(1480, 236, 320, 15, GREY); q.code = text(1480, 262, 330, 34, { 1, 0.75, 0.2 }); q.more = text(906, 334, 900, 15, GREY); q.more2 = text(906, 370, 900, 15, GREY)
+        for i = 1, 4 do local y = 486 + (i - 1) * 88; local r = { back = make("Border", tree) }; r.back:SetBrushColor(rgb(DARK, 0.7)); put(880, y, 940, 80, r.back); r.name = text(906, y + 7, 600, 22, WHITE); r.about = text(906, y + 45, 880, 14, GREY); r.ping = text(1500, y + 18, 296, 19, GREY, 2); q.people[i] = r end
         q.menu:SetVisibility(1); return q
     end
     local function stage(id) return (id:gsub("(%l)(%u)", "%1 %2"):gsub("(%a)(%d)", "%1 %2"):gsub("(%d)(%u%l)", "%1 %2")) end
     local function to_stage() close(); order("note"); if os.time() - opened < 2 then return end; opened = os.time(); local fsm = live("FSM_MainPCClient_C"); local t = { Type = 1, Value = FName("SetupFreePractice") }; if fsm and fsm:IsValidTransition(t) then fsm:Trigger(t) else log("the menu isn't ready for it") end end
+    local form, last = false, { ip = "", code = "" }; do local f = io.open(link .. "last.txt", "r"); if f then last.ip = (f:read("l") or ""):gsub("[^%w%.:%-]", ""); f:close() end end
+    local function show_form(on) form = on; ui.said = ""; if page then page.dirty = true; page.state = nil; if on then page.box[1]:SetText(FText(last.ip)); page.box[2]:SetText(FText(last.code)); page.filled = false; ui.found = nil; order("look") end end end
+    local function typed(i) local s = ""; pcall(function() s = page.box[i]:GetText():ToString() end); return (s:gsub("[^%w%.:,%-]", "")) end
+    local function join() last.ip = typed(1); last.code = typed(2):upper(); local f = io.open(link .. "last.txt", "w"); if f then f:write(last.ip .. "\n"); f:close() end; order("join|" .. player() .. "|" .. last.ip .. " " .. last.code) end
     local function wanted() -- the rows for how things stand
-        local st = ui.state; local back = { "Back", "", go = close }
-        if st == "off" then return { { "Host a race", "The race runs in your game. You get an invitation to send to the others", go = function() order("host|" .. player()) end }, { "Join a race", "First copy the invitation the host sent you, then press this", go = function() order("join|" .. player()) end }, back } end
+        local st = ui.state; if form and st == "off" then return { { "IP address", "", box = 1 }, { "Code", "", box = 2 }, { "Join", "The host sees the IP address and the code on this page", go = join },
+            { "Paste an invitation", "If the host sent you the whole line: copy it there, then press this", go = function() page.filled = false; ui.found = nil; order("look") end }, { "Back", "", go = function() show_form(false) end } } end local back = { "Back", "", go = close }
+        if st == "off" then return { { "Host a race", "The race runs in your game. You get an IP address and a code for the others", go = function() order("host|" .. player()) end }, { "Join a race", "With the IP address and the code from the host", go = function() show_form(true) end }, back } end
         if st == "connecting" or st == "none" then return { back } end; local leave = { "Leave the race", st == "host" and "The race ends for everybody" or "", go = function() order("leave") end }
         local go = { "To the stage", st == "host" and "Everybody picks the same stage, any car" or "Pick the same stage as the host, any car", go = to_stage }; if st ~= "host" then return { go, leave, back } end
         local gap, bots, auto = tonumber(ui.gap) or 0, tonumber(ui.bots) or 0, ui.auto == "1"
-        return { { "Copy the invitation", "Then paste it into a message to the others. Code " .. (ui.code or ""), go = function() order("copy") end }, go,
+        return { { "Copy the invitation", "IP address and code in one line, to paste into a message", go = function() order("copy") end }, go,
             { "Start by itself", "As soon as everybody is on the stage. Otherwise F9 starts it", mark = auto and "ON" or "OFF", go = function() order("auto|" .. (auto and 0 or 1)) end },
             { "Seconds between cars", "0: all together from the grid", mark = tostring(gap), go = function() local n = GAPS[1]; for i, g in ipairs(GAPS) do if g == gap then n = GAPS[i % #GAPS + 1] end end; order("gap|" .. n) end },
             { "Test drivers", "To try it alone", mark = tostring(bots), go = function() order("bots|" .. (bots + 1) % 4) end }, leave, back }
     end
+    local function address() -- which of the host's addresses is for whom
+        local lan, net; local port = (ui.at or ""):match(":(%d+)$"); for a in (ui.at or ""):gsub(":%d+$", ""):gmatch("[^,]+") do local x, y = a:match("^(%d+)%.(%d+)%."); x, y = tonumber(x), tonumber(y); if x == 100 and y and y >= 64 and y < 128 then net = net or a else lan = lan or a end end
+        port = port and ":" .. port or ""; return lan and lan .. port, net and net .. port
+    end
     local function fill()
         if not page.dirty then return end; page.dirty = false; local st = ui.state; page.head:SetText(FText(st == "off" and "Race up to three others on one stage. One of you hosts, no server needed" or st == "connecting" and "Connecting..." or st == "none" and "The mod's network part didn't start. Unpack the whole zip into the game folder again and restart the game" or (ui.note or ""))); page.said:SetText(FText(ui.said or ""))
         local w = wanted(); page.want = w; for i, r in ipairs(page.rows) do local x = w[i]; r.look = nil; for _, k in ipairs({ "back", "title", "about", "mark" }) do r[k]:SetVisibility(x and 3 or 1) end; r.b:SetVisibility(x and 0 or 1); if x then r.title:SetText(FText(x[1])); r.about:SetText(FText(x[2])); r.mark:SetText(FText(x.mark or "")) else r.edge:SetVisibility(1) end end
+        for i, b in ipairs(page.box) do b:SetVisibility(form and st == "off" and 0 or 1) end
+        if form and st == "off" and ui.found and not page.filled then page.filled = true; local a, c = ui.found:match("^([^|]*)|(.*)$"); if a then page.box[1]:SetText(FText(a)); page.box[2]:SetText(FText(c)); page.said:SetText(FText("Filled in from the invitation you copied. Press Join")) end end
+        local host = st == "host"; for _, k in ipairs({ "card", "t1", "ip", "t2", "code", "more", "more2" }) do page[k]:SetVisibility(host and 3 or 1) end
+        if host then local lan, net = address(); page.t1:SetText(FText(net and "IP ADDRESS (Tailscale)" or "IP ADDRESS")); page.ip:SetText(FText(net or lan or "?")); page.t2:SetText(FText("CODE")); page.code:SetText(FText(ui.code or "")); page.more:SetText(FText(net and lan and "In the same house they can also use " .. lan or "This address works in the same house."))
+            page.more2:SetText(FText(net and "Everybody who joins from elsewhere needs Tailscale too, in the same network." or "Over the internet: all install Tailscale, or open UDP port 27960 and give out your public IP.")) end
         page.who:SetText(FText(#ui.players > 0 and "PLAYERS" or "")); for i, r in ipairs(page.people) do local p = ui.players[i]; for _, k in ipairs({ "back", "name", "about", "ping" }) do r[k]:SetVisibility(p and 3 or 1) end; if p then r.name:SetText(FText(p.name .. (p.me and "  (you)" or ""))); r.about:SetText(FText(p.stage ~= "" and "On " .. stage(p.stage) or "In the menu")); r.ping:SetText(FText(p.me and "" or p.ping .. " ms")) end end
-        if page.state ~= st then page.state = st; page.rows[1].b:SetKeyboardFocus() end
+        if page.state ~= st then if st == "host" or st == "guest" then form = false end; local again = form and page.state == "connecting" and st == "off"; page.state = st; if again then page.box[2]:SetKeyboardFocus() else page.rows[1].b:SetKeyboardFocus() end end -- a wrong code: back to the form, not to the start
     end
     local function watch() -- every picture: a click is short, and the colour must follow the mouse at once
         if not (ok(page.all) and ok(page.m)) then page = nil; return end; local over, keys, hit
         for i, r in ipairs(page.rows) do if page.want and page.want[i] then if r.b:IsHovered() then over = i end; if r.b:HasKeyboardFocus() then keys = i end; if r.b:IsPressed() then hit = i end end end
-        if over and over ~= page.over then page.rows[over].b:SetKeyboardFocus(); keys = over end; page.over = over; page.keys = keys or page.keys
+        local writing; for i, b in ipairs(page.box) do if form and b:HasFocusedDescendants() or b:HasKeyboardFocus() then writing = i end end; if writing then page.writing = writing; page.wrote = os.clock() elseif page.writing and os.clock() - page.wrote > 0.4 then page.writing = nil end; hush(page.writing ~= nil or form and ui.state == "connecting", page.box[page.writing or 1]) -- Enter takes the focus out of a field before it gets here
+        if over and over ~= page.over and not writing then page.rows[over].b:SetKeyboardFocus(); keys = over end; if writing then keys = writing end; page.over = over; page.keys = keys or page.keys
         for i, r in ipairs(page.rows) do if page.want and page.want[i] then local lit = i == page.keys; if r.look ~= lit then r.look = lit; r.back:SetBrushColor(rgb(lit and { 0.2, 0.012, 0.012 } or DARK, lit and 0.95 or 0.7)); r.edge:SetBrushColor(rgb(RED)); r.edge:SetVisibility(lit and 3 or 1) end end end
-        if hit and not page.down and page.ready then page.down = true; page.want[hit].go(); return end; page.down = hit ~= nil; if not hit then page.ready = true end
+        if hit and not page.down and page.ready then page.down = true; local x = page.want[hit]; if x.box then page.box[x.box]:SetKeyboardFocus() else x.go() end; return end; page.down = hit ~= nil; if not hit then page.ready = true end
     end
     local function rename() -- the Free Practice pages, while a race of ours is open
         for _, h in ipairs(FindAllOf("WB_HubTextImage_C") or {}) do pcall(function() if h:GetFullName():find("Transient") and h.TextBlock:GetText():ToString() == "Free Practice" then h.TextBlock:SetText(FText(TILE)) end end) end
@@ -86,8 +108,8 @@ return function(link, log, try, live)
     end
     -- every picture, but only in the menu
     function menu.step(frame) if page then try("menu page", watch) end; if frame % 6 ~= 0 then return end; beat = beat + 1
-        if enter then enter = false; if not page and ok(tile) and tile:HasFocusedDescendants() then chosen(TILE) end end
-        if open then open = false; escape = false; if not page then page = build() end end; if escape then escape = false; if page then close() end end
+        if enter then enter = false; if not page and ok(tile) and tile:HasFocusedDescendants() then chosen(TILE) elseif page and page.writing == 1 then page.box[2]:SetKeyboardFocus() elseif page and page.writing == 2 then join() end end
+        if open then open = false; escape = false; if not page then page = build() end end; if escape then escape = false; if page then if form then show_form(false) else close() end end end
         if page and page.menu:GetVisibility() ~= 1 then close() end; if beat % 10 == 1 and not ok(tile) then add_tile() end; rest(); send(); if page or beat % 10 == 5 then read() end; if page then fill() end; if beat % 10 == 8 and (ui.state == "host" or ui.state == "guest") then rename() end
     end
     function menu.world(name) there = name:find("^MainMenu") ~= nil; page = nil; tile = nil; enter = false; escape = false; return there end

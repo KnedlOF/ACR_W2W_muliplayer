@@ -1,10 +1,10 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.3. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.4. No game file is changed.
 
-The others drive with the game's own physics: suspension, tyres on the ground, dust, leaves, mud and damage. **The cars are solid: you can hit each other.** Over the internet each of you sees a knock a little differently.
+The others drive with the game's own physics: suspension, tyres on the ground, dust, leaves and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can lean on each other:** cars push each other away softly instead of being thrown around. Over the internet each of you sees a knock a little differently.
 
-What the game doesn't allow is a second driver at the pedals. So the others' cars are guided to where they really are, their brake lights stay off, and the driver's hands don't move.
+What the game doesn't allow is a second driver at the pedals. So the others' cars are guided to where they really are, the driver's hands don't move, and damage to their car isn't shown on yours.
 
 ## Install (everybody)
 
@@ -21,8 +21,9 @@ To remove it, close the game and open `Uninstall.bat`, or delete `ue4ss\Mods\ACR
 ## Race
 
 1. In the game: **Multiplayer > Wheel to Wheel**.
-2. **The host** presses **Host a race**, then **Copy the invitation**, and pastes it into a message to the others. If Windows asks about the firewall, allow it.
-3. **The others** copy that whole line and press **Join a race**.
+2. **The host** presses **Host a race**. The page then shows an **IP address** and a **code**: tell the others both. If Windows asks about the firewall, allow it.
+3. **The others** press **Join a race**, type the IP address and the code, and press **Join**.
+   Shorter: the host presses **Copy the invitation** and sends that line. Whoever copies it before opening **Join a race** finds both fields filled in.
 4. Everybody presses **To the stage** and picks the **same stage** as the host, any car.
 5. When all are on the stage the race starts by itself: you are put on the grid and get 12 seconds to start your engine. Your car is held until GO.
 6. The first to finish starts first in the next race. The host presses **F9** for another one.
@@ -33,11 +34,11 @@ It runs in the game's Free Practice, so it can't touch the leaderboards or the g
 
 ## Which address?
 
-- **Same house:** nothing to do, the invitation has the right address in it.
-- **Over the internet, easiest:** everybody installs the same virtual network, such as Tailscale, before the host makes the invitation. It then has that address in it too.
-- **Over the internet, without that:** the host forwards the UDP port (27960) to their PC in the router, and sends the others a line with their public address and the code, such as `81.2.3.4 K3F7P`.
+- **Same house:** nothing to do, the host's page shows the right address.
+- **Over the internet, easiest:** everybody installs the same virtual network, such as Tailscale, before the host presses **Host a race**. The page then shows that address.
+- **Over the internet, without that:** the host forwards the UDP port (27960) to their PC in the router, and tells the others their public address (not the one on the page) and the code.
 
-Only send the invitation to people you know: it holds your address.
+Only give the address and code to people you know.
 
 ## Try it alone
 
@@ -45,7 +46,7 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## If something is off
 
-- **"Not the same version":** everybody needs the same version of ACR W2W. Don't mix 0.3 with older ones.
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.4 doesn't play with 0.3 or older.
 - **It runs slower with others close by:** real physics costs something. Three cars right around you take about a quarter of the frame rate (80 down to about 60 on our test PC).
 - **No Wheel to Wheel tile:** the zip is unpacked in the wrong place. `dwmapi.dll` must be next to `acr.exe`.
 - **A short hitch every second, even alone:** if you also use ACR Recce and moved its folder, open ACR Recce from the new place and put it in the game again.

@@ -10,10 +10,21 @@ namespace W2W
     /// <summary>What the game says, once per picture. Times are the game's own clock in seconds.</summary>
     public class FromGame { public uint Seq, BeginKey, Race; public double Time, Finish; public bool OnStage; public string Stage = "", Car = ""; public State S; public double Arrived; }
 
+    /// <summary>How far the game's clock is from ours. One late picture (the game stuttered) must not move it: every car would jump. Only when the difference stays is it a new clock.</summary>
+    public class GameClock
+    {
+        public double Off; readonly Queue<double[]> _seen = new Queue<double[]>(); int _odd;
+        public double Take(double now, double game)
+        {
+            var d = now - game; if (_seen.Count > 0 && Math.Abs(d - Off) > 1000) { if (++_odd < 20) return Off; _seen.Clear(); }
+            _odd = 0; _seen.Enqueue(new[] { now, d }); while (now - _seen.Peek()[0] > 3000) _seen.Dequeue(); Off = _seen.Min(x => x[1]); return Off;
+        }
+    }
+
     public class Bridge : IDisposable
     {
         public const int OutSize = 256, InSize = 1024; readonly FileStream _out, _in; readonly byte[] _b = new byte[OutSize]; uint _seen, _seq;
-        readonly Queue<double[]> _offs = new Queue<double[]>(); double _off; double _last = -1e9; public readonly string Dir;
+        readonly GameClock _clock = new GameClock(); double _last = -1e9; public readonly string Dir;
         public Bridge(string dir)
         {
             Dir = dir; Directory.CreateDirectory(dir); _out = Open("out.bin", OutSize); _in = Open("in.bin", InSize);
@@ -29,10 +40,10 @@ namespace W2W
             var g = new FromGame { Seq = seq, Arrived = now, Time = BitConverter.ToDouble(_b, 4), OnStage = _b[12] == 1, BeginKey = BitConverter.ToUInt32(_b, 13), Race = BitConverter.ToUInt32(_b, 17), Finish = BitConverter.ToDouble(_b, 21), Stage = Text.Id(Str(_b, 29, 64)), Car = Text.Id(Str(_b, 93, 64)) };
             var f = new float[State.Count]; for (int i = 0; i < State.Count; i++) f[i] = BitConverter.ToSingle(_b, 157 + i * 4); g.S.Set(f);
             // the game's clock against ours: the quickest answer of the last seconds is the truest
-            var d = now - g.Time * 1000; if (_offs.Count > 0 && Math.Abs(d - _off) > 1000) _offs.Clear(); _offs.Enqueue(new[] { now, d }); while (now - _offs.Peek()[0] > 3000) _offs.Dequeue(); _off = _offs.Min(x => x[1]); g.S.T = g.Time * 1000 + _off; return g;
+            g.S.T = g.Time * 1000 + _clock.Take(now, g.Time * 1000); return g;
         }
         /// <summary>Our clock to the game's, in seconds.</summary>
-        public double ToGame(double ms) { return (ms - _off) / 1000; }
+        public double ToGame(double ms) { return (ms - _clock.Off) / 1000; }
         static void Str(BinaryWriter w, string s, int n) { var b = Encoding.UTF8.GetBytes(s); var r = new byte[n]; Array.Copy(b, r, Math.Min(b.Length, n - 1)); w.Write(r); }
         public static byte[] Frame(uint seq, Client c, bool host, string note, Func<double, double> game)
         {
@@ -97,7 +108,7 @@ namespace W2W
                 var acc = Math.Max(-700, Math.Min(380, (want - v) * 3)); v = Math.Max(0, v + acc * dt); s += v * dt; if (s > road.Finish + end) v = 0; if (v > 100 || lane != _lane) side += Math.Max(-60 * dt, Math.Min(60 * dt, lane - side)); lane = _lane; if (fin < 0 && l.Phase != Phase.Lobby && s >= road.Finish) fin = h - go;
                 var x = road.At(s); var yaw = road.Heading(s, 250); var turn = yaw0 == 0 || dt <= 0 ? 0 : Math.IEEERemainder(yaw - yaw0, 2 * Math.PI) / dt; yaw0 = yaw; var was = slide; slide += (Math.Max(-22, Math.Min(22, turn * 180 / Math.PI * 0.7)) * Math.Min(1, v / 1200) - slide) * Math.Min(1, dt * 4); var up = Math.Atan2(road.At(s + 135)[2] - road.At(s - 135)[2], 270); double c = Math.Cos(yaw), n = Math.Sin(yaw), deg = 180 / Math.PI;
                 double kmh = v * 0.036, low = 0; int gear = 0; var tops = new[] { 55.0, 85, 115, 145, 250 }; while (gear < 4 && kmh > tops[gear]) low = tops[gear++]; var rpm = kmh < 3 ? 1700 : Math.Max(1700, 7300 * kmh / tops[gear]); rev += (rpm - rev) * Math.Min(1, dt * 9); gas += ((acc > 20 ? 1 : 0) - gas) * Math.Min(1, dt * 6);
-                var o = new State { T = now, Flags = 1 }; o.Set(new[] { x[0] - n * side, x[1] + c * side, x[2], 0, yaw * deg - 90 + slide, -up * deg, v * c, v * n, v * Math.Sin(up), acc * c - v * turn * n, acc * n + v * turn * c, turn * deg + (slide - was) / dt, v < 50 ? 0 : Math.Max(-30, Math.Min(30, Math.Atan(turn * 260 / v) * deg - slide)), s, rev, gas, acc < -150 ? 1 : 0 }.Select(q => (float)q).ToArray());
+                var o = new State { T = now, Flags = 1 }; o.Set(new[] { x[0] - n * side, x[1] + c * side, x[2], 0, yaw * deg - 90 + slide, -up * deg, v * c, v * n, v * Math.Sin(up), acc * c - v * turn * n, acc * n + v * turn * c, turn * deg + (slide - was) / dt, v < 50 ? 0 : Math.Max(-30, Math.Min(30, Math.Atan(turn * 260 / v) * deg - slide)), s, rev, gas, acc < -150 ? 1 : 0, _n % 2 }.Select(q => (float)q).ToArray());
                 _c.Tell(_car, stage, true, race, fin); _c.Move(o);
             }
         }

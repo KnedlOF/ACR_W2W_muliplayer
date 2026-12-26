@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.0.0")]
 
 namespace W2W
 {
@@ -72,7 +72,7 @@ namespace W2W
 
     public static class InGame
     {
-        static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = ""; static int _bots; static bool _connecting, _started;
+        static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = "", _found = "", _at = ""; static int _bots; static bool _connecting, _started;
         public static void Start(string net)
         {
             if (_started) return; _started = true; _dir = Path.GetFullPath(Path.Combine(net, "..", "link")); Directory.CreateDirectory(_dir); foreach (var f in new[] { "cmd.txt", "cmd.tmp", "ui.txt" }) File.Delete(Path.Combine(_dir, f));
@@ -103,6 +103,7 @@ namespace W2W
                 case "host": if (_s == null) Host(at(1)); break;
                 case "join": if (_s == null) Join(at(2) != "" ? at(2) : Clip(null), at(1)); break;
                 case "leave": End(); break;
+                case "look": { string code; List<string> at_; int port; _found = Invitation.Read(Clip(null), out code, out at_, out port) ? string.Join(",", at_) + (port == Wire.Port ? "" : ":" + port) + "|" + code : ""; } break; // an invitation in the clipboard fills in the join page
                 case "copy": if (v != null) { Clip(_invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
                 case "auto": if (v != null) v.Auto = n == 1; break;
                 case "gap": if (v != null) v.Gap = Math.Max(0, Math.Min(120, n)); break;
@@ -114,14 +115,14 @@ namespace W2W
         {
             for (int port = Wire.Port; port < Wire.Port + 10; port++) try
                 {
-                    var v = new Server(port, Wire.Code()); _invite = Invitation.Make(v.Code, v.Port, Invitation.Addresses()); _s = new Session(_b, v, new Client(new IPEndPoint(IPAddress.Loopback, v.Port), v.Code, Text.Name(name))); return;
+                    var v = new Server(port, Wire.Code()); _at = string.Join(",", Invitation.Addresses().Take(4)) + (v.Port == Wire.Port ? "" : ":" + v.Port); _invite = Invitation.Make(v.Code, v.Port, Invitation.Addresses()); _s = new Session(_b, v, new Client(new IPEndPoint(IPAddress.Loopback, v.Port), v.Code, Text.Name(name))); return;
                 }
                 catch (SocketException) { }
             _said = "No free port for the race. Is another program hosting one?";
         }
         static void Join(string invitation, string name)
         {
-            string code; List<string> hosts; int port; if (!Invitation.Read(invitation, out code, out hosts, out port)) { _said = "No invitation found. Copy the whole line the host sent you, then press Join again"; return; }
+            string code; List<string> hosts; int port; if (!Invitation.Read(invitation, out code, out hosts, out port)) { _said = "That isn't right yet. The IP address looks like 192.168.1.20, the code is 5 letters or digits. The host sees both on this page"; return; }
             _connecting = true; try
             {
                 Show(); foreach (var h in hosts)
@@ -142,10 +143,10 @@ namespace W2W
         static string One(string s) { return s.Replace("|", " ").Replace("\r", "").Replace("\n", " "); }
         static void Show()
         {
-            var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\n");
+            var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\n" + (_found == "" ? "" : "found|" + _found + "\n"));
             if (s != null)
             {
-                var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\nbots|" + _bots + "\n");
+                var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\nbots|" + _bots + "\n");
                 foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "\n");
             }
             t.Append("end\n"); var x = t.ToString(); if (x == _last) return; File.WriteAllText(Path.Combine(_dir, "ui.txt"), x, new UTF8Encoding(false)); _last = x;

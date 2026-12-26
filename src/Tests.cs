@@ -15,7 +15,7 @@ namespace W2W
         static void Is(bool good, string what) { lock (L) { Console.WriteLine((good ? "ok   " : "FAIL ") + what); if (!good) _bad++; } }
         static bool Wait(Func<bool> f, int ms = 4000) { var t = Clock.Ms + ms; while (Clock.Ms < t) { if (f()) return true; Thread.Sleep(5); } return f(); }
         static IPEndPoint To(Server s) { return new IPEndPoint(IPAddress.Loopback, s.Port); }
-        static State At(double t, float x) { var s = new State { T = t }; s.Set(new float[] { x, 2, 3, 4, 5, 6, 700, 8, 9, 10, 11, 12, 13, 14, 5000, 0.5f, 0.25f }); return s; }
+        static State At(double t, float x) { var s = new State { T = t }; s.Set(new float[] { x, 2, 3, 4, 5, 6, 700, 8, 9, 10, 11, 12, 13, 14, 5000, 0.5f, 0.25f, 3 }); return s; }
 
         static void Joining()
         {
@@ -66,6 +66,7 @@ namespace W2W
         }
         static void Files()
         {
+            var ck = new GameClock(); double ct = 0; for (int i = 0; i < 100; i++) { ct += 16; ck.Take(ct + 500 + i % 3, ct); } Is(Math.Abs(ck.Off - 500) < 1, "game clock: found"); ck.Take(ct + 2000, ct); Is(Math.Abs(ck.Off - 500) < 1, "game clock: a stutter of 1.5 s doesn't move it"); for (int i = 0; i < 30; i++) { ct += 16; ck.Take(ct + 90000, ct); } Is(Math.Abs(ck.Off - 90000) < 1, "game clock: a new one is followed");
             var dir = Path.Combine(Path.GetTempPath(), "w2wtest" + System.Diagnostics.Process.GetCurrentProcess().Id); Directory.CreateDirectory(dir); try
             {
                 using (var s = new Server(0, "ABCDE")) using (var a = new Client(To(s), "ABCDE", "Ana")) using (var b = new Client(To(s), "ABCDE", "Bor")) using (var br = new Bridge(dir))
@@ -87,7 +88,7 @@ namespace W2W
             Func<string> says = () => { try { return File.ReadAllText(ui); } catch (IOException) { return ""; } }; Action<string> order = s => { Wait(() => !File.Exists(d + "\\link\\cmd.txt")); File.WriteAllText(d + "\\link\\cmd.tmp", s + "\n"); File.Move(d + "\\link\\cmd.tmp", d + "\\link\\cmd.txt"); };
             Is(Wait(() => says().Contains("state|off")), "menu: starts with nothing"); order("host|Ana"); Is(Wait(() => says().Contains("state|host") && says().Contains("p|Ana|")), "menu: hosting"); order("bots|2"); Is(Wait(() => says().Contains("p|Test driver 2|")), "menu: test drivers come");
             var mine = says().Split('\n').First(l => l.StartsWith("code|")).Substring(5); order("gap|30\nauto|0"); Is(Wait(() => says().Contains("gap|30") && says().Contains("auto|0")), "menu: rules"); order("leave"); Is(Wait(() => says().Contains("state|off")), "menu: leaving");
-            order("join|Bor|nonsense"); Is(Wait(() => says().Contains("No invitation")), "menu: a wrong invitation is explained");
+            order("join|Bor|nonsense"); Is(Wait(() => says().Contains("right yet")), "menu: a wrong invitation is explained");
             using (var v = new Server(0, "ABCDE")) { order("join|Bor|ACR W2W ABCDE 127.0.0.1:" + v.Port); Is(Wait(() => says().Contains("state|guest") && says().Contains("p|Bor|")), "menu: joining"); order("leave"); Wait(() => says().Contains("state|off")); order("join|Bor|ACR W2W XXXXX 127.0.0.1:" + v.Port); Is(Wait(() => says().Contains("code")), "menu: a wrong code is explained"); }
             InGame.Stop();
         }
