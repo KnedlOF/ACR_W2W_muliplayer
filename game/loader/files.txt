@@ -1,0 +1,5 @@
+dwmapi.gz|dwmapi.dll
+UE4SS.gz|ue4ss\UE4SS.dll
+settings.gz|ue4ss\UE4SS-settings.ini
+license.gz|ue4ss\LICENSE
+UEHelpers.gz|ue4ss\Mods\shared\UEHelpers\UEHelpers.lua

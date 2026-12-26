@@ -1,0 +1,87 @@
+// The checks: real sockets on this PC, with test clients on good and bad lines. No game needed.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+
+namespace W2W
+{
+    public static class Tests
+    {
+        static int _bad; static readonly object L = new object();
+        static void Is(bool good, string what) { lock (L) { Console.WriteLine((good ? "ok   " : "FAIL ") + what); if (!good) _bad++; } }
+        static bool Wait(Func<bool> f, int ms = 4000) { var t = Clock.Ms + ms; while (Clock.Ms < t) { if (f()) return true; Thread.Sleep(5); } return f(); }
+        static IPEndPoint To(Server s) { return new IPEndPoint(IPAddress.Loopback, s.Port); }
+        static State At(double t, float x) { var s = new State { T = t }; s.Set(new float[] { x, 2, 3, 4, 5, 6, 700, 8, 9, 10, 11, 12, 13, 14 }); return s; }
+
+        static void Joining()
+        {
+            using (var s = new Server(0, "ABCDE")) using (var a = new Client(To(s), "abcde", "Ana")) using (var wrong = new Client(To(s), "XXXXX", "Eve"))
+            {
+                Is(Wait(() => a.Connected && a.Synced && a.Now().Players.Count == 1), "join: the code works, big or small letters"); Is(Wait(() => wrong.Error.Contains("code")) && !wrong.Connected, "join: a wrong code is refused");
+                using (var b = new Client(To(s), "ABCDE", "Ana")) using (var c = new Client(To(s), "ABCDE", "Ž%s\n<b>")) using (var d = new Client(To(s), "ABCDE", new string('x', 90)))
+                {
+                    Is(Wait(() => a.Now().Players.Count == 4), "join: four fit"); using (var e = new Client(To(s), "ABCDE", "Five")) Is(Wait(() => e.Error.Contains("full")), "join: a fifth is told it's full");
+                    var n = a.Now().Players.Select(p => p.Name).ToList(); Is(n.Distinct().Count() == 4 && n.Contains("Ana 2") && n.Contains("Žsb") && n.All(x => System.Text.Encoding.UTF8.GetByteCount(x) < 24), "join: names are cleaned and different: " + string.Join("|", n));
+                }
+                Is(Wait(() => a.Now().Players.Count == 1), "leave: the others see it at once");
+            }
+            using (var nobody = new Server(0, "A")) { var ep = To(nobody); nobody.Dispose(); using (var a = new Client(ep, "A", "x")) { Thread.Sleep(300); Is(!a.Connected && a.Error == "", "join: no host, it keeps trying"); } }
+        }
+        static void Lines()
+        {
+            using (var s = new Server(0, "ABCDE")) using (var a = new Client(To(s), "ABCDE", "Ana")) using (var b = new Client(To(s), "ABCDE", "Bad line", false, new Line { Delay = 60, Jitter = 20, Loss = 0.05 }))
+            {
+                Is(Wait(() => a.Synced && b.Synced && b.Now().Players.Count == 2, 8000), "bad line: joins all the same"); Thread.Sleep(2500);
+                // all clocks here are the same one, so the host's time minus ours must be nothing
+                Is(Math.Abs(a.Offset) < 2, "clock: good line off by " + a.Offset.ToString("0.00") + " ms"); Is(Math.Abs(b.Offset) < 15, "clock: bad line off by " + b.Offset.ToString("0.00") + " ms"); Is(b.Ping > 110 && b.Ping < 190, "ping of the bad line: " + b.Ping.ToString("0"));
+                int id = a.Id, got = 0; uint last = 0; double age = 0, back = 0; var until = Clock.Ms + 3000; double next = 0; int sent = 0;
+                while (Clock.Ms < until) { if (Clock.Ms >= next) { next = Clock.Ms + 16; a.Move(At(Clock.Ms, sent++)); } State x; if (b.Cars().TryGetValue(id, out x) && x.Seq != last) { if (x.Seq < last) back++; last = x.Seq; got++; age += Clock.Ms + b.Offset - x.T; } Thread.Sleep(1); }
+                Is(got > sent * 0.6, "cars: " + got + " of " + sent + " arrived over the bad line"); Is(back == 0, "cars: never an older place after a newer one"); Is(age / got > 55 && age / got < 110, "cars: " + (age / got).ToString("0") + " ms old on arrival");
+                a.Move(At(Clock.Ms, float.NaN)); var evil = At(Clock.Ms, 1); evil.Vx = 9e6f; a.Move(evil); Thread.Sleep(250); State y; Is(b.Cars().TryGetValue(id, out y) && y.Sane(), "cars: nonsense isn't passed on");
+            }
+        }
+        static void Garbage()
+        {
+            using (var s = new Server(0, "ABCDE")) using (var a = new Client(To(s), "ABCDE", "Ana")) using (var u = new UdpClient())
+            {
+                Wait(() => a.Synced); var r = new Random(3); for (int i = 0; i < 20000; i++) { var b = new byte[r.Next(0, 300)]; r.NextBytes(b); if (b.Length > 4 && i % 2 == 0) { b[0] = (byte)'W'; b[1] = (byte)'2'; b[2] = 1; b[3] = (byte)r.Next(0, 12); } u.Send(b, b.Length, To(s)); if (i % 200 == 0) Thread.Sleep(1); }
+                Thread.Sleep(300); var n = a.Now().Players; Is(a.Connected && n.Count == 1 && n[0].Name == "Ana", "garbage: 20000 broken packets change nothing"); a.Tell("A/B", "X", true, 0, -1); Is(Wait(() => a.Now().Players[0].Stage == "X"), "garbage: the host still answers");
+            }
+        }
+        static void Race()
+        {
+            using (var s = new Server(0, "ABCDE")) using (var a = new Client(To(s), "ABCDE", "Ana")) { Wait(() => a.Synced); using (var b = new Client(To(s), "ABCDE", "Bor"))
+            {
+                s.Lead = 700; Wait(() => b.Synced); a.Tell("A/A", "One", true, 0, -1); b.Tell("B/B", "Two", true, 0, -1); Is(Wait(() => s.Waiting().Contains("another stage")), "race: another stage is noticed"); Thread.Sleep(500); Is(a.Now().Phase == Phase.Lobby, "race: and it doesn't start");
+                b.Begin(); Thread.Sleep(300); Is(a.Now().Phase == Phase.Lobby, "race: only the host can start it"); b.Tell("B/B", "One", true, 0, -1); Is(Wait(() => a.Now().Phase == Phase.Countdown, 6000), "race: starts by itself when all are there"); var l = a.Now(); Is(l.Race == 1 && l.Of(a.Id).Slot == 0 && l.Of(b.Id).Slot == 1, "race: the host is first on the grid");
+                Is(Math.Abs((a.Now().Go - a.HostNow) - (b.Now().Go - b.HostNow)) < 3, "race: the same GO for both"); b.Tell("B/B", "One", true, 1, 5); Thread.Sleep(300); Is(a.Now().Of(b.Id).Finish < 0, "race: nobody finishes before GO");
+                b.Tell("B/B", "One", true, 1, -1); Is(Wait(() => a.Now().Phase == Phase.Racing), "race: runs"); b.Tell("B/B", "One", true, 1, 61000); Is(Wait(() => a.Now().Of(b.Id).Finish == 61000) && a.Now().Phase == Phase.Racing, "race: one is in, the other still drives"); a.Tell("A/A", "One", true, 1, 62000); Is(Wait(() => a.Now().Phase == Phase.Results), "race: results when all are in");
+                a.Begin(); Is(Wait(() => a.Now().Race == 2 && a.Now().Phase == Phase.Countdown), "race: another one"); Thread.Sleep(300); Is(a.Now().Race == 2, "race: three asks are one start"); Is(a.Now().Of(b.Id).Slot == 0 && a.Now().Of(b.Id).Finish < 0, "race: the winner is first on the next grid");
+                a.Tell("", "", false, 2, -1); b.Tell("", "", false, 2, -1); Is(Wait(() => a.Now().Phase == Phase.Lobby), "race: back to the lobby when all have left the stage");
+            } }
+        }
+        static void Files()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "w2wtest" + System.Diagnostics.Process.GetCurrentProcess().Id); Directory.CreateDirectory(dir); try
+            {
+                using (var s = new Server(0, "ABCDE")) using (var a = new Client(To(s), "ABCDE", "Ana")) using (var b = new Client(To(s), "ABCDE", "Bor")) using (var br = new Bridge(dir))
+                {
+                    Wait(() => a.Synced && b.Synced); a.Tell("A/A", "One", true, 0, -1); b.Tell("SkodaFabiaRSRally2/SkodaFabiaRSRally2", "One", true, 0, -1); b.Move(At(Clock.Ms, 77)); Wait(() => a.Cars().Count == 1 && a.Now().Players.All(p => p.OnStage)); br.Write(a, true, "Živjo"); File.Copy(Path.Combine(dir, "in.bin"), "build\\sample_in.bin", true);
+                    Is(new FileInfo("build\\sample_in.bin").Length == Bridge.InSize, "files: the game's file has its size"); Is(br.Read() == null, "files: nothing from the game yet");
+                    var road = Path.Combine(dir, "road.txt"); var lines = new List<string> { "One 5000.0 80000.0" }; for (int i = 0; i < 400; i++) lines.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.0} {1:0.0} 0.0", i * 300.0, 2000 * Math.Sin(i / 30.0))); File.WriteAllText(road, string.Join("\n", lines) + "\n"); Is(Road.Load(road, "One") == null, "files: a road that is still being written is left alone"); File.AppendAllText(road, "end\n"); var r = Road.Load(road, "One"); Is(r != null && r.P.Count == 400 && Road.Load(road, "Two") == null, "files: the road is read, only for its own stage");
+                    // a test driver over a bad line, on that road
+                    var g = new FromGame { OnStage = true, Stage = "One" }; s.Auto = false; using (var bot = new Bot(To(s), "ABCDE", 0, new Line { Delay = 40, Jitter = 10, Loss = 0.02 }, () => g, x => r)) { Is(Wait(() => a.Now().Players.Any(p => p.Bot && p.OnStage)), "test driver: is on the stage"); s.Lead = 500; s.Start(); Thread.Sleep(3500); int id = bot.Client.Id; State q; Is(a.Cars().TryGetValue(id, out q) && q.Vx > 800 && q.S > r.Line - 4000, "test driver: drives off, " + (q.Vx * 0.036).ToString("0") + " km/h after 3 s"); }
+                }
+            }
+            finally { foreach (var f in Directory.GetFiles(dir)) File.Delete(f); Directory.Delete(dir); }
+        }
+        public static int Main(string[] only)
+        {
+            Directory.CreateDirectory("build"); var all = new Action[] { Joining, Lines, Garbage, Race, Files }.Where(t => only.Length == 0 || only.Contains(t.Method.Name)).Select(t => new Thread(() => { try { t(); } catch (Exception e) { Is(false, t.Method.Name + ": " + e); } })).ToList(); all.ForEach(t => t.Start()); all.ForEach(t => t.Join()); Console.WriteLine(_bad == 0 ? "All fine." : _bad + " failed."); return _bad;
+        }
+    }
+}
