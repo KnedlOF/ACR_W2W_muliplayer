@@ -2,7 +2,7 @@
 -- What you press goes to cmd.txt, how things stand comes back in ui.txt; the library in the net folder does the work.
 local U = require("UEHelpers"); local FONT = "/Game/Data/UI/Fonts/Rajdhani-Medium_Font.Rajdhani-Medium_Font"
 local WHITE, GREY, DIM, DARK, RED, GREEN, AMBER = { 1, 1, 1 }, { 0.6, 0.6, 0.6 }, { 0.3, 0.3, 0.3 }, { 0.01, 0.01, 0.015 }, { 0.72, 0.01, 0.01 }, { 0.1, 0.62, 0.22 }, { 1, 0.6, 0.1 }
-local TILE, ROWS = "Wheel to Wheel", 10; local PITCH, HIGH, TOP = 78, 70, 226; local MEN, STEP, TALL = 486, 88, 80 -- the players on the right: the first one, from one to the next, how high
+local TILE, ROWS = "Wheel to Wheel", 11; local PITCH, HIGH, TOP = 71, 64, 226; local MEN, STEP, TALL = 486, 88, 80 -- the players on the right: the first one, from one to the next, how high
 local COLOUR = { { 1, 0.3, 0.02 }, { 0.05, 0.45, 1 }, { 0.1, 0.75, 0.15 }, { 0.9, 0.75, 0.02 } } -- by starting place, the same as on the stage
 local LEFT, WIDE, FROM, LONG = 536, 270, 548, 190 -- where the switches and choices of a row begin and how wide they are; the slider
 local HIDDEN = "***.***.***.***"; local TAGS = { "smart", "names", "off" }
@@ -116,29 +116,31 @@ return function(link, log, try, live)
     local function show_form(on) form = on; ui.said = ""; if page then page.dirty = true; page.state = nil; if on then page.box[1]:SetText(FText(last.ip)); page.box[2]:SetText(FText(last.code)); page.filled = false; ui.found = nil; order("look") end end end
     local function typed(i) local s = ""; pcall(function() s = page.box[i]:GetText():ToString() end); return (s:gsub("[^%w%.:,%-]", "")) end
     local function join() last.ip = typed(1); last.code = typed(2):upper(); local f = io.open(link .. "last.txt", "w"); if f then f:write(last.ip .. "\n"); f:close() end; order("join|" .. player() .. "|" .. last.ip .. " " .. last.code) end
-    local prefs = { tags = "smart" }; do local f = io.open(link .. "prefs.txt", "r"); if f then local t = f:read("l"); f:close(); for _, k in ipairs(TAGS) do if t == k then prefs.tags = k end end end end
-    local function set_tags(i) prefs.tags = TAGS[i]; local f = io.open(link .. "prefs.txt", "w"); if f then f:write(prefs.tags .. "\n"); f:close() end; page.dirty = true end
+    local prefs = { tags = "smart", thin = false }; do local f = io.open(link .. "prefs.txt", "r"); if f then local t = f:read("l"); prefs.thin = f:read("l") == "thin"; f:close(); for _, k in ipairs(TAGS) do if t == k then prefs.tags = k end end end end
+    local function keep() local f = io.open(link .. "prefs.txt", "w"); if f then f:write(prefs.tags .. "\n" .. (prefs.thin and "thin" or "full") .. "\n"); f:close() end; page.dirty = true end
+    local function set_tags(i) prefs.tags = TAGS[i]; keep() end
+    local function dust_row() return { "Less cloud behind cars", prefs.thin and "No cloud of snow or dust, so you see past them" or "All the snow and dust, as in the game", on = prefs.thin, set = function(v) prefs.thin = v; keep() end } end
     local function tag_row() for i, k in ipairs(TAGS) do if k == prefs.tags then return { "Names over cars", ({ "A small mark, the name only when it helps", "The name all the time", "Nothing over the cars" })[i], pick = { "SMART", "ALWAYS", "OFF", now = i, set = set_tags } } end end end
     local function wanted() -- the rows for how things stand
         local st = ui.state; if form and st == "off" then return { { "IP address", "", box = 1 }, { "Code", "", box = 2 }, { "Join", "The host sees the IP address and the code on this page", go = join },
             { "Paste an invitation", "If the host sent you the whole line: copy it there, then press this", go = function() page.filled = false; ui.found = nil; order("look") end }, { "Back", "", go = function() show_form(false) end } } end local back = { "Back", "", go = close }
         if st == "off" then return { { "Host a race", "The race runs in your game. You get an IP address and a code for the others", go = function() order("host|" .. player()) end }, { "Join a race", "With the IP address and the code from the host", go = function() show_form(true) end }, back } end
         if st == "connecting" or st == "none" then return { back } end; local leave = { "Leave the race", st == "host" and "The race ends for everybody" or "", go = function() order("leave") end }
-        local go = { "To the stage", st == "host" and "You pick the stage for everybody. Any car" or menu.missing and "You don't have the host's stage: " .. stage(menu.missing) or ui.stage and "The host picked " .. stage(ui.stage:match("([^/]*)$")) .. ". Any car" or "The host picks the stage. Any car", go = to_stage, main = true }; if st ~= "host" then return { go, tag_row(), leave, back } end
+        local go = { "To the stage", st == "host" and "You pick the stage for everybody. Any car" or menu.missing and "You don't have the host's stage: " .. stage(menu.missing) or ui.stage and "The host picked " .. stage(ui.stage:match("([^/]*)$")) .. ". Any car" or "The host picks the stage. Any car", go = to_stage, main = true }; if st ~= "host" then return { go, tag_row(), dust_row(), leave, back } end
         local gap, bots, auto = tonumber(ui.gap) or 0, tonumber(ui.bots) or 0, ui.auto == "1"
         return { { "Copy the invitation", "One line with your IP address and the code, to paste into a message", go = function() order("copy") end }, go,
             { "Start by itself", auto and "When everybody is on the stage" or "You start it with F9", on = auto, set = function(v) ui.auto = v and "1" or "0"; order("auto|" .. ui.auto) end },
             { "Seconds between cars", gap == 0 and "All together from the grid" or "One after another", slide = gap, most = 60, step = 5, unit = " s", set = function(v) ui.gap = tostring(v); order("gap|" .. v) end },
             { "Starting order", ({ [0] = "The last winner starts first", "Drawn anew for each race", "Drag the players on the right" })[tonumber(ui.order) or 0], pick = { "RESULT", "RANDOM", "MY OWN", now = (tonumber(ui.order) or 0) + 1, set = function(i) ui.order = tostring(i - 1); order("order|" .. i - 1) end } },
             { "Use public IP", "To join over the internet without Tailscale", on = (ui.pub or "") ~= "", set = function(v) page.show = false; ui.pub = v and "..." or ""; order("public|" .. (v and 1 or 0)) end },
-            { "Test drivers", "To try it alone", pick = { "0", "1", "2", "3", now = bots + 1, set = function(i) ui.bots = tostring(i - 1); order("bots|" .. i - 1) end } }, tag_row(), leave, back }
+            { "Test drivers", "To try it alone", pick = { "0", "1", "2", "3", now = bots + 1, set = function(i) ui.bots = tostring(i - 1); order("bots|" .. i - 1) end } }, tag_row(), dust_row(), leave, back }
     end
     local function address() -- which of the host's addresses is for whom
         local lan, net; local port = (ui.at or ""):match(":(%d+)$"); for a in (ui.at or ""):gsub(":%d+$", ""):gmatch("[^,]+") do local x, y = a:match("^(%d+)%.(%d+)%."); x, y = tonumber(x), tonumber(y); if x == 100 and y and y >= 64 and y < 128 then net = net or a else lan = lan or a end end
         port = port and ":" .. port or ""; return lan and lan .. port, net and net .. port
     end
     local function controls(r, x) -- what a row has at its right end
-        local on, pick, slide = x and x.on ~= nil, x and x.pick, x and x.slide; local function see(k, v) if r.was[k] ~= v then r.was[k] = v; r[k]:SetVisibility(v and 3 or 1) end end
+        local on, pick, slide = x and x.on ~= nil, x and x.pick, x and x.slide; local function see(k, v) v = v and true or false; if r.was[k] ~= v then r.was[k] = v; r[k]:SetVisibility(v and 3 or 1) end end
         see("track", on); see("knob", on); if on then r.track:SetBrushColor(rgb(x.on and GREEN or DIM, x.on and 1 or 0.6)); r.knob_at:SetPosition({ X = x.on and 781 or 749, Y = r.y + 24 }) end
         for _, k in ipairs({ "line", "full", "grip", "mark" }) do see(k, slide ~= nil and slide ~= false) end; if slide then local w = LONG * math.min(1, slide / x.most); r.full_at:SetSize({ X = math.max(1, w), Y = 6 }); r.grip_at:SetPosition({ X = FROM + w - 7, Y = r.y + 22 }); r.mark:SetText(FText(slide .. x.unit)) end
         local n = pick and #pick or 0; for i, g in ipairs(r.seg) do local v = i <= n; if g.seen ~= v then g.seen = v; g.back:SetVisibility(v and 3 or 1); g.text:SetVisibility(v and 3 or 1) end; if v then local w = WIDE / n; g.at:SetPosition({ X = LEFT + (i - 1) * w, Y = r.y + 17 }); g.at:SetSize({ X = w - 4, Y = 36 }); g.text.Slot:SetPosition({ X = LEFT + (i - 1) * w, Y = r.y + 23 }); g.text.Slot:SetSize({ X = w - 4, Y = 26 }); g.text:SetText(FText(pick[i])); g.look = nil end end
@@ -207,6 +209,7 @@ return function(link, log, try, live)
         if page and page.menu:GetVisibility() ~= 1 then close() end; if beat % 10 == 1 then look() end; if beat % 5 == 2 then try("back", turned_back) end; rest(); send(); if page and page.wait then if os.clock() > page.wait or os.clock() < page.wait - 2 then page.wait = nil; ui.raw = nil end elseif page and (page.drag or page.sliding) then else if page or beat % 10 == 5 then read() end end; if page then fill() end; if beat % 10 == 8 and ours and (ui.state == "host" or ui.state == "guest") then rename(); try("stage", same_stage); hold_stage() elseif beat % 10 == 8 then sent = ""; menu.missing = nil; unlock() end
     end
     function menu.tags() return prefs.tags end
+    function menu.thin() return prefs.thin end
     function menu.ours() return ours end
     function menu.world(name) there = name:find("^MainMenu") ~= nil; if there then ours = false end; page = nil; tiles = {}; pressed = nil; added = 0; trouble = nil; locked = nil; sent = ""; enter = false; escape = false; return there end
     function menu.session() return ui.state == "host" or ui.state == "guest" end

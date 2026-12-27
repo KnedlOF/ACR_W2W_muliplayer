@@ -81,6 +81,9 @@ local function ticks(a, list, on) for _, k in ipairs(list) do pcall(function() i
 local function empty_shape(a) local m = a.p_mesh_colliders_manager; if not ok(m) then return end; local new = StaticConstructObject(m:GetClass(), a); m:K2_DestroyComponent(a); a.p_mesh_colliders_manager = new end
 -- The game's marshal tape looks into every car that comes near, for the very part that is taken out of these cars in `show`: that crashed the game. So tape must never notice them.
 local function unseen_by_tape(a) for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))) do local o = e.get and e:get() or e; if o:IsValid() then o:SetGenerateOverlapEvents(false) end end end
+-- What a car throws up, its flames and its sparks are written down for the replay by parts of these names, and those of the last car made took the place of yours: your own car had no dirt or snow in the replay. The others get theirs from dust.lua and life.lua.
+local THROWN = { "WheelSurfaceParticles", "ExhaustParticles", "CarCollisionParticles", "BrakesParticles", "EngineParticles" }
+local function throws_nothing(c, a) c.fires = {}; pcall(function() local f = a.ExhaustParticles.BackfireParticleComponents; for i = 1, #f do c.fires[i] = f[i] end end); for _, k in ipairs(THROWN) do local o = a[k]; if ok(o) then local new = StaticConstructObject(o:GetClass(), a); o:K2_DestroyComponent(a); a[k] = new end end end
 local function spawn(c, p)
     local name = CARS[c.car] and c.car or "CitroenXsaraWRC/CitroenXsaraWRC"; if name ~= c.car then log("no such car here: " .. c.car) end -- a car mod only they have
     local dir, n = name:match("^(.-)/(.+)$"); local path = "/Game/Data/Vehicles/" .. dir .. "/BC_" .. n .. ".BC_" .. n .. "_C"; local class = StaticFindObject(path); if not ok(class) then LoadAsset(path); class = StaticFindObject(path) end; if not ok(class) then c.failed = 20; log("can't load " .. path); return end
@@ -158,7 +161,7 @@ end
 local function show(c, p, dt, mine, now) -- every other picture: where they are
     c.p = nil; if c.failed then c.failed = c.failed - dt; if c.failed > 0 then return end; c.failed = nil end
     if c.actor and not ok(c.actor) then forget(c) end; if not c.actor then if now < quiet and quiet - now < 5 then return end; quiet = now + 1; spawn(c, p); if not c.actor then return end end; local a = c.actor
-    c.age = c.age + 2; if c.age < 8 then return end; if not c.soft then c.soft = true; unseen_by_tape(a); try("shape", function() empty_shape(a) end) end; if not c.pivot then if c.age >= 40 and hanging(a) then c.good = (c.good or 0) + 1; if c.good == 15 then try("hinge", function() settle(c) end) end end; return end; away(c, false)
+    c.age = c.age + 2; if c.age < 8 then return end; if not c.soft then c.soft = true; unseen_by_tape(a); try("shape", function() empty_shape(a) end); try("thrown", function() throws_nothing(c, a) end) end; if not c.pivot then if c.age >= 40 and hanging(a) then c.good = (c.good or 0) + 1; if c.good == 15 then try("hinge", function() settle(c) end) end end; return end; away(c, false)
     local dx, dy, dz = p.x - mine.X, p.y - mine.Y, p.z - mine.Z; local far = math.sqrt(dx * dx + dy * dy + dz * dz); c.pos = { X = p.x, Y = p.y, Z = p.z }; c.far = far
     c.p = p; c.near = far < 700 and { p.x, p.y, p.z, p.yaw, p.vx, p.vy } or nil
 end
@@ -193,7 +196,7 @@ local function dress(c, now, turn_of, frame) -- close by every picture, further 
     turn_of = turn_of + c.id; local near = far < 1200 and 1 or far < (c.ahead and 6000 or 1500) and 2 or far < 12000 and 4 or 12 -- the wheels: they turn too fast to be followed
     local move = far < (c.ahead and 25000 or 1500) and 1 or far < 25000 and 2 or 4; local wheels = turn_of % near == 0; if turn_of % move ~= 0 and not wheels then return end
     local p = M.at(c.motion, now); if not p then return end; if turn_of % (far < 3000 and 3 or far < 12000 and 6 or 16) == 0 or not c.lie and c.state.flags % 2 == 1 then if c.state.flags % 2 == 1 or far < 5000 and not life.read(c) then feel(c, p) end end; if c.lie and c.state.flags % 2 == 1 then life.spring(c, now - (c.sprung or now)); c.sprung = now end; p = lay(c, p)
-    c.pivot:K2_SetWorldLocationAndRotation({ X = p.x, Y = p.y, Z = p.z }, { Pitch = p.pitch, Yaw = p.yaw, Roll = p.roll }, false, {}, true); if not wheels then return end
+    c.pivot:K2_SetWorldLocationAndRotation({ X = p.x, Y = p.y, Z = p.z }, { Pitch = p.pitch, Yaw = p.yaw, Roll = p.roll }, false, {}, true); if far < 3000 then try("flakes", function() dust.follow(c, p) end) end; if not wheels then return end
     local dt = math.min(0.2, now - (c.dressed or now)); c.dressed = now; local fine = far < (c.fine and 7000 or 6000); if fine ~= c.fine then c.fine = fine; ticks(a, FINE, fine) end
     c.steer = c.steer + (p.steer - c.steer) * math.min(1, dt * 15)
     if far < 12000 then wheels_at(c, p, dt); local h = math.rad(c.steer) / 2; local sh, ch = math.sin(h), math.cos(h)
@@ -341,7 +344,7 @@ local function draw(now, pawn)
     local paused = G:IsGamePaused(pc); local sheet = not paused and (app.phase == 3 or F.home); local vis = (paused or sheet) and 1 or 3; if hud.vis ~= vis then hud.vis = vis; hud.w:SetVisibility(vis) end; if not sheet then F.hide() end; if paused then return end
     if sheet then if now >= hud.next or now < hud.next - 1 then hud.next = now + 0.2; F.show(pc, standing(), math.min(6, #marks - 1), stage, app.phase == 3 and (app.host and "Press F9 for another race" or "The host can start another race") or "Waiting for the others") end; return end
     if now >= hud.next or now < hud.next - 1 then hud.next = now + 0.1; panel(now) end
-    life.rank(others, now); names.show(hud.tags, others, pc, now, menu.tags(), COLOUR, function(c) return (c.state.s or 0) > (me.s or 0) end)
+    life.rank(others, now); dust.thin = menu.thin(); names.show(hud.tags, others, pc, now, menu.tags(), COLOUR, function(c) return (c.state.s or 0) > (me.s or 0) end)
 end
 
 -- ------------------------------------------------------------------ every picture

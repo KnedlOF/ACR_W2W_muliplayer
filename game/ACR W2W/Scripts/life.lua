@@ -113,6 +113,6 @@ function L.fire(c, p, now)
     if pulse.till and now >= pulse.till then pulse.up = nil; pulse.over = nil; pulse.off = nil; pulse.till = nil; if (c.more or 0) > 0 then c.more = c.more - 1; c.pop = now + 0.05 + math.random() * 0.1 end end
     if c.pop and now >= c.pop then c.pop = nil; pulse.over = clamp(p.rpm / 10000, 0.25, 0.7); pulse.till = now + 0.1; bang = true end
     if live then bang = live.fire and not c.lit_fire; c.lit_fire = live.fire end; c.burning = pulse.till ~= nil; if not bang or c.far > 20000 then return end
-    local pipes = c.actor.ExhaustParticles.BackfireParticleComponents; for i = 1, #pipes do local b = pipes[i]; if ok(b) then if not c.pipes then local fire = StaticFindObject("/Game/Effects/Vehicles/Exhaust/NS_ExhaustBackfire.NS_ExhaustBackfire"); if ok(fire) then b:SetAsset(fire, true) end end; b:Activate(true) end end; c.pipes = true
+    local pipes = c.fires or {}; for i = 1, #pipes do local b = pipes[i]; if ok(b) then if not c.pipes then local fire = StaticFindObject("/Game/Effects/Vehicles/Exhaust/NS_ExhaustBackfire.NS_ExhaustBackfire"); if ok(fire) then b:SetAsset(fire, true) end end; b:Activate(true) end end; c.pipes = true
 end
 return L
