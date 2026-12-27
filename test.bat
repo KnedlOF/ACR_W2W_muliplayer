@@ -7,3 +7,4 @@ build\tests.exe || exit /b 1
 where texlua >nul 2>nul || exit /b 0
 texlua tests\files.lua "game\ACR W2W\Scripts\main.lua" build\sample_in.bin || exit /b 1
 texlua tests\motion.lua "game/ACR W2W/Scripts" || exit /b 1
+texlua tests\tags.lua "game/ACR W2W/Scripts" || exit /b 1

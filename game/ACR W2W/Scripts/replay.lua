@@ -1,9 +1,9 @@
 -- The other cars in the game's own replay. The game's recorder knows nothing of them, so where they were is kept here, twenty times a second,
 -- against the clock of the game's recorder. While the replay plays, that clock says where to put them: pausing, rewinding and jumping need nothing extra.
--- About 30 bytes a moment: a quarter of an hour of three cars is under 2 MB.
-local M = require("motion")
+-- About 40 bytes a moment: a quarter of an hour of three cars is about 2 MB.
+local M, life = require("motion"), require("life")
 local R = { RATE = 0.045, PER = 100, KEEP = 240 } -- seconds between moments; moments in a piece; pieces kept for one car (20 minutes)
-local FORM = "<ffffi2i2i2i2I2BBB"; local SIZE = string.packsize(FORM)
+local FORM = "<ffffi2i2i2i2I2BBBc12"; local SIZE = string.packsize(FORM)
 local tape, last_t = {}, -1 -- by player id: { car, name, slot, done = { { from, to, moments } }, open = { moment, ... }, hurt = { { time, damage } } }
 local mgr, mgr_next, was, checked, cars, fresh, hide = nil, 0, false, nil, nil, 0, nil
 local function ok(o) return o ~= nil and o:IsValid() end
@@ -31,11 +31,11 @@ function R.record(others, now) -- every picture, after the cars were placed
             local z, pitch, roll = p.z, p.pitch, p.roll; if o.lie and o.state.flags % 2 == 1 then z = z + o.lie[1]; pitch = o.lie[2]; roll = o.lie[3] end
             if o.damage and o.damage ~= c.last_hurt then c.last_hurt = o.damage; c.hurt[#c.hurt + 1] = { t, o.damage }; if #c.hurt > 400 then table.remove(c.hurt, 1) end end
             if #c.open == 0 then c.from = t end; c.to = t
-            c.open[#c.open + 1] = string.pack(FORM, t, p.x, p.y, z, round(turn(pitch) * 180, -32767, 32767), round(turn(p.yaw) * 180, -32767, 32767), round(turn(roll) * 180, -32767, 32767), round(p.steer * 100, -32767, 32767), round(p.rpm, 0, 65535), round(p.gas * 255, 0, 255), round(p.brake * 255, 0, 255), round(p.lamps, 0, 255))
+            c.open[#c.open + 1] = string.pack(FORM, t, p.x, p.y, z, round(turn(pitch) * 180, -32767, 32767), round(turn(p.yaw) * 180, -32767, 32767), round(turn(roll) * 180, -32767, 32767), round(p.steer * 100, -32767, 32767), round(p.rpm, 0, 65535), round(p.gas * 255, 0, 255), round(p.brake * 255, 0, 255), round(p.lamps, 0, 255), life.pack(o))
             if #c.open >= R.PER then seal(c) end end end
 end
 
-local function moment(d, i) local s = {}; s.t, s.x, s.y, s.z, s.pitch, s.yaw, s.roll, s.steer, s.rpm, s.gas, s.brake, s.lamps = string.unpack(FORM, d[3], (i - 1) * SIZE + 1); s.pitch = s.pitch / 180; s.yaw = s.yaw / 180; s.roll = s.roll / 180; s.steer = s.steer / 100; s.gas = s.gas / 255; s.brake = s.brake / 255; return s end
+local function moment(d, i) local s = {}; s.t, s.x, s.y, s.z, s.pitch, s.yaw, s.roll, s.steer, s.rpm, s.gas, s.brake, s.lamps, s.live = string.unpack(FORM, d[3], (i - 1) * SIZE + 1); s.pitch = s.pitch / 180; s.yaw = s.yaw / 180; s.roll = s.roll / 180; s.steer = s.steer / 100; s.gas = s.gas / 255; s.brake = s.brake / 255; return s end
 local function find(c, t) -- the car at that time, between the two moments around it; nil when it was not there
     local done = c.done; local a, b = 1, #done; if b == 0 or t < done[1][1] - 0.15 or t > done[b][2] + 0.5 then return end
     while a < b do local h = (a + b) // 2; if done[h][2] >= t then b = h else a = h + 1 end end; local d = done[a] -- the first piece that ends after t
@@ -51,7 +51,7 @@ local function pose(c, t, speed)
 end
 
 local function finish() -- the replay is left: the cars wait unseen, until main.lua goes on with where the network has everybody
-    was = false; for _, o in pairs(cars or {}) do if o.taped then o.taped = nil; o.motion = M.new(); o.quiet = nil; o.damage = nil; o.solid = nil; if hide then pcall(hide, o, true) end end end; cars = nil
+    was = false; for _, o in pairs(cars or {}) do if o.taped then o.taped = nil; o.motion = M.new(); o.quiet = nil; o.still = nil; o.pace = nil; o.damage = nil; o.solid = nil; if hide then pcall(hide, o, true) end end end; cars = nil
 end
 function R.playing(now) -- is the replay on, and do we have cars for it?
     if checked == now then return was end; checked = now; local m = manager(now); local on = m ~= nil and next(tape) ~= nil and m:IsPlaying(true)
@@ -68,7 +68,7 @@ function R.step(others, now, dt, pc, hands)
                 s.t = now; s.seq = fresh; o.state = s; s.flags = 0; o.motion.last = s; local p = M.at(o.motion, now)
                 hands.away(o, false); if not o.solid then o.solid = true; o.actor:SetActorEnableCollision(false) end -- the game replays the cones by itself
                 o.p = p; o.ahead = true; o.pos = { X = p.x, Y = p.y, Z = p.z }; local far = math.sqrt((p.x - eye.X) ^ 2 + (p.y - eye.Y) ^ 2 + (p.z - eye.Z) ^ 2); o.far = far < 30000 and math.min(far, 1100) or far; hands.dress(o, now, fresh, fresh); -- a camera beside the road looks at them through a long lens
-                local quiet = still or math.abs(speed) > 2 or speed < 0; if o.sound and quiet ~= o.quiet then o.quiet = quiet; for _, x in ipairs(o.sound) do if ok(x) then x:SetVolume(quiet and 0 or 0.6) end end end
+                local quiet = still or math.abs(speed) > 2 or speed < 0; o.pace = speed; if o.sound and quiet ~= o.quiet then o.quiet = quiet; o.still = quiet; life.volume(o, not quiet) end
                 local hurt; for i = #c.hurt, 1, -1 do if c.hurt[i][1] <= t then hurt = c.hurt[i][2]; break end end; if hands.hurt and hurt and hurt ~= o.damage then o.damage = hurt; hands.hurt(o, hurt) end end end end
     for id, o in pairs(others) do if not tape[id] or tape[id].car ~= o.car then hands.away(o, true) end end
 end

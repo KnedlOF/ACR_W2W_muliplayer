@@ -23,13 +23,14 @@ namespace W2W
     /// <summary>Where a car is and how it moves. Centimetres and degrees, as the game counts. T is in the host's clock, in ms.</summary>
     public struct State
     {
-        public uint Seq; public double T; public float X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S, Rpm, Gas, Brake, Lamps /* 1 low beam, 2 high beam, 4 reversing */; public byte Flags; // 1: only knows the middle of the road (test cars)
-        public void Write(BinaryWriter w) { w.Write(Seq); w.Write(T); foreach (var f in Floats()) w.Write(f); w.Write(Flags); }
+        public uint Seq; public double T; public float X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S, Rpm, Gas, Brake, Lamps /* 1 low beam, 2 high beam, 4 reversing */; public byte Flags; /* 1: only knows the middle of the road (test cars) */ public byte[] Live; // how the wheels stand and turn, the gear, flames. Only the game knows what it means; null or all zero: nothing known
+        public void Write(BinaryWriter w) { w.Write(Seq); w.Write(T); foreach (var f in Floats()) w.Write(f); w.Write(Flags); w.Write(Live ?? NoLive); }
+        public const int LiveSize = 12; public static readonly byte[] NoLive = new byte[LiveSize];
         public float[] Floats() { return new[] { X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S, Rpm, Gas, Brake, Lamps }; }
         public const int Count = 18;
         public static State Read(BinaryReader r)
         {
-            var s = new State(); s.Seq = r.ReadUInt32(); s.T = r.ReadDouble(); var f = new float[Count]; for (int i = 0; i < Count; i++) f[i] = r.ReadSingle(); s.Flags = r.ReadByte(); s.Set(f); return s;
+            var s = new State(); s.Seq = r.ReadUInt32(); s.T = r.ReadDouble(); var f = new float[Count]; for (int i = 0; i < Count; i++) f[i] = r.ReadSingle(); s.Flags = r.ReadByte(); s.Live = r.ReadBytes(LiveSize); if (s.Live.Length < LiveSize) throw new EndOfStreamException(); s.Set(f); return s;
         }
         public void Set(float[] f) { X = f[0]; Y = f[1]; Z = f[2]; Pitch = f[3]; Yaw = f[4]; Roll = f[5]; Vx = f[6]; Vy = f[7]; Vz = f[8]; Ax = f[9]; Ay = f[10]; YawRate = f[11]; Steer = f[12]; S = f[13]; Rpm = f[14]; Gas = f[15]; Brake = f[16]; Lamps = f[17]; }
         static bool Bad(float f) { return float.IsNaN(f) || Math.Abs(f) > 1e7f; }
@@ -73,7 +74,7 @@ namespace W2W
 
     public static class Wire
     {
-        public const int Most = 4, Port = 27960; public const byte Version = 5;
+        public const int Most = 4, Port = 27960; public const byte Version = 6;
         public enum Kind : byte { Join = 1, Welcome, Refuse, Ping, Pong, State, Lobby, Info, Leave, Begin }
         public static byte[] Pack(Kind k, Action<BinaryWriter> body) { var m = new MemoryStream(); var w = new BinaryWriter(m, Encoding.UTF8); w.Write((byte)'W'); w.Write((byte)'2'); w.Write(Version); w.Write((byte)k); if (body != null) body(w); w.Flush(); return m.ToArray(); }
         /// <summary>null when it isn't ours. A different version is still opened, so the host can say so.</summary>
@@ -196,6 +197,11 @@ namespace W2W
         byte Free() { byte s = 0; while (_seats.Any(x => x.P.Slot == s)) s++; return s; }
         bool Settled { get { return _l.Phase == Phase.Lobby || _l.Phase == Phase.Results; } }
         /// <summary>One place further to the front; the first one goes to the back.</summary>
+        /// <summary>The host drags a player to another place in the starting order. From then on the order is as chosen.</summary>
+        public void Place(int id, int slot)
+        {
+            lock (_lock) { if (!Settled) return; Order = 2; var q = _seats.OrderBy(x => x.P.Slot).ToList(); var i = q.FindIndex(x => x.P.Id == id); if (i < 0) return; var s = q[i]; q.RemoveAt(i); q.Insert(Math.Max(0, Math.Min(q.Count, slot)), s); for (byte k = 0; k < q.Count; k++) q[k].P.Slot = k; Tell(); }
+        }
         public void Up(int id)
         {
             lock (_lock) { if (!Settled) return; var q = _seats.OrderBy(x => x.P.Slot).ToList(); var i = q.FindIndex(x => x.P.Id == id); if (i < 0) return; var s = q[i]; q.RemoveAt(i); q.Insert(i == 0 ? q.Count : i - 1, s); for (byte k = 0; k < q.Count; k++) q[k].P.Slot = k; Tell(); }

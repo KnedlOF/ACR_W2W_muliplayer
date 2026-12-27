@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
 
 namespace W2W
 {
@@ -115,6 +115,7 @@ namespace W2W
                 case "public": if (v != null) { _public = n == 1; if (_public && (v.Public == "" || v.Public == "?")) v.AskPublic(); } break;
                 case "order": if (v != null) v.Order = Math.Max(0, Math.Min(2, n)); break;
                 case "up": if (v != null) v.Up(n); break;
+                case "place": { int to; if (v != null && int.TryParse(at(2), out to)) v.Place(n, to); } break;
                 case "stage": if (v != null) v.Pick(at(1)); break;
                 case "copy": if (v != null) { Clip(_public && v.Public.Contains(".") ? _invite.Replace("ACR W2W " + v.Code + " ", "ACR W2W " + v.Code + " " + v.Public + ",") : _invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
                 case "auto": if (v != null) v.Auto = n == 1; break;
