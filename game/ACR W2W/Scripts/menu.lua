@@ -60,7 +60,7 @@ return function(link, log, try, live)
         end) end end
     end
 
-    local quiet = false
+    local quiet = false; local ours = false -- on the way to the stage, or on it, through our own button. The game's own Free Practice stays the game's
     local function hush(on, box) -- while you type, the letters must not reach the game's own menu: H hides it, Y leaves the game
         if on == quiet then return end; quiet = on; local lib, who = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"), live("BC_MainPlayerController_C"); if not who then return end
         if on then lib:SetInputMode_UIOnlyEx(who, box, 0, false) else lib:SetInputMode_GameAndUIEx(who, nil, 0, false, false); who.bShowMouseCursor = true end
@@ -101,7 +101,7 @@ return function(link, log, try, live)
         if place then local g = live("GarageComponent"); if not g then return end; g:SelectTrackLocation(FName(place)); g:SelectTrackVariant(FName(id)); if g:GetSelectedTrackVariantId():ToString() ~= id then if menu.missing ~= id then menu.missing = id; log("this game doesn't have the host's stage " .. id) end; return end end -- the game would take any name and then load nothing
         menu.missing = nil; local c = live("PlayerRaceConfigurationComponent"); if c then c:ServerSetTrack(FName(id)) end
     end
-    local function to_stage() close(); order("note"); if os.time() - opened < 2 then return end; opened = os.time(); local fsm = live("FSM_MainPCClient_C"); local t = { Type = 1, Value = FName("SetupFreePractice") }; if fsm and fsm:IsValidTransition(t) then fsm:Trigger(t) else log("the menu isn't ready for it") end end
+    local function to_stage() close(); order("note"); if os.time() - opened < 2 then return end; opened = os.time(); ours = true; local fsm = live("FSM_MainPCClient_C"); local t = { Type = 1, Value = FName("SetupFreePractice") }; if fsm and fsm:IsValidTransition(t) then fsm:Trigger(t) else log("the menu isn't ready for it") end end
     local form, last = false, { ip = "", code = "" }; do local f = io.open(link .. "last.txt", "r"); if f then last.ip = (f:read("l") or ""):gsub("[^%w%.:%-]", ""); f:close() end end
     local function show_form(on) form = on; ui.said = ""; if page then page.dirty = true; page.state = nil; if on then page.box[1]:SetText(FText(last.ip)); page.box[2]:SetText(FText(last.code)); page.filled = false; ui.found = nil; order("look") end end end
     local function typed(i) local s = ""; pcall(function() s = page.box[i]:GetText():ToString() end); return (s:gsub("[^%w%.:,%-]", "")) end
@@ -148,6 +148,9 @@ return function(link, log, try, live)
         for i, r in ipairs(page.people) do local p = ui.players[i]; local on = p and ui.state == "host" and ui.order == "2"; local lit = on and r.b:IsHovered() or false; if r.lit ~= lit then r.lit = lit; r.back:SetBrushColor(rgb(lit and { 0.2, 0.012, 0.012 } or DARK, lit and 0.95 or 0.7)) end; local press = on and r.b:IsPressed() or false; if press and not r.down then order("up|" .. p.id) end; r.down = press end
         if hit and not page.down and page.ready then page.down = true; local x = page.want[hit]; if x.box then page.box[x.box]:SetKeyboardFocus() else x.go() end; return end; page.down = hit ~= nil; if not hit then page.ready = true end
     end
+    local function turned_back() -- back on the main page after "To the stage": what is chosen there now is the game's own
+        if not ours or os.time() - opened < 3 then return end; for _, m in ipairs(FindAllOf("WB_MainMenu_C") or {}) do local good, on = pcall(function() return ok(m) and m:GetFullName():find("Transient") and m:IsActivated() end); if good and on then ours = false end end
+    end
     local function hold_stage() if ui.state ~= "guest" then return end; for _, b in ipairs(FindAllOf("WB_HubTrackButton_C") or {}) do pcall(function() if b:GetFullName():find("Transient") and b:GetIsEnabled() then b:SetIsEnabled(false); locked = b end end) end end
     local function rename() -- the Free Practice pages, while a race of ours is open
         for _, h in ipairs(FindAllOf("WB_HubTextImage_C") or {}) do pcall(function() if h:GetFullName():find("Transient") and true then local is = h.TextBlock:GetText():ToString(); local want = menu.missing and ui.state == "guest" and "You don't have the host's stage" or ui.state == "guest" and ui.stage and TILE .. ": the host's stage" or TILE; if is ~= want and (is == "Free Practice" or is:find("^" .. TILE) or is:find("^You don't have")) then h.TextBlock:SetText(FText(want)) end end end) end
@@ -157,9 +160,10 @@ return function(link, log, try, live)
     function menu.step(frame) if page then try("menu page", watch) end; if frame % 6 ~= 0 then return end; beat = beat + 1
         if enter then enter = false; local t = not page and focused(); if t then chosen(t) elseif page and page.writing == 1 then page.box[2]:SetKeyboardFocus() elseif page and page.writing == 2 then join() end end
         if open then open = false; escape = false; if not page then page = build() end end; if escape then escape = false; if page then if form then show_form(false) else close() end end end
-        if page and page.menu:GetVisibility() ~= 1 then close() end; if beat % 10 == 1 then look() end; rest(); send(); if page or beat % 10 == 5 then read() end; if page then fill() end; if beat % 10 == 8 and (ui.state == "host" or ui.state == "guest") then rename(); try("stage", same_stage); hold_stage() elseif beat % 10 == 8 then sent = ""; menu.missing = nil; unlock() end
+        if page and page.menu:GetVisibility() ~= 1 then close() end; if beat % 10 == 1 then look() end; if beat % 5 == 2 then try("back", turned_back) end; rest(); send(); if page or beat % 10 == 5 then read() end; if page then fill() end; if beat % 10 == 8 and ours and (ui.state == "host" or ui.state == "guest") then rename(); try("stage", same_stage); hold_stage() elseif beat % 10 == 8 then sent = ""; menu.missing = nil; unlock() end
     end
-    function menu.world(name) there = name:find("^MainMenu") ~= nil; page = nil; tiles = {}; pressed = nil; added = 0; trouble = nil; locked = nil; sent = ""; enter = false; escape = false; return there end
+    function menu.ours() return ours end
+    function menu.world(name) there = name:find("^MainMenu") ~= nil; if there then ours = false end; page = nil; tiles = {}; pressed = nil; added = 0; trouble = nil; locked = nil; sent = ""; enter = false; escape = false; return there end
     function menu.session() return ui.state == "host" or ui.state == "guest" end
     return menu
 end

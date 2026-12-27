@@ -28,6 +28,7 @@ end
 -- ---------------------------------------------------------------- your own car
 -- A little at a time, so that nobody feels it: three dents or four panels, twenty times a second. A panel that has come loose is moved by the
 -- physics from then on, and flaps: the furthest it was open in the last three seconds counts, so that it doesn't flap on the others' screens too.
+-- Only what is seen twice in a row counts: when the car is put down or jolted, the parts trail behind for a moment and would look wide open.
 local own = {}
 local function place(c) local t = c.Transform; local p, q = t.Translation, t.Rotation; return { p.X, p.Y, p.Z, q.X, q.Y, q.Z, q.W } end
 local function open(now, p, r, by) -- how far from its place: 0 closed, 1 a little, 2 wide open, 3 lost. by: how far a panel that is still fixed is off, all of them trail behind the car a little
@@ -35,13 +36,13 @@ local function open(now, p, r, by) -- how far from its place: 0 closed, 1 a litt
 end
 function D.read(pawn, now)
     if now < (own.next or 0) and own.next - now < 1.5 then return own.blob end; own.next = now + 0.05; local id = pawn:GetFullName()
-    if own.id ~= id or not ok(own.brain) then own = { id = id, next = now + 1, blob = WHOLE, brain = brain(pawn), at = 0, hurt = { glass = 0, panel = {}, dent = {} }, rest = {}, peak = {}, by = { 0, 0, 0 } }; if ok(own.brain) then own.names = names(pawn, own.brain) end; return own.blob end
+    if own.id ~= id or not ok(own.brain) then own = { id = id, next = now + 1, blob = WHOLE, brain = brain(pawn), at = 0, hurt = { glass = 0, panel = {}, dent = {} }, rest = {}, peak = {}, seen = {}, by = { 0, 0, 0 } }; if ok(own.brain) then own.names = names(pawn, own.brain) end; return own.blob end
     local n, hurt, at = own.names, own.hurt, own.at; local dents = #n.dent; local last = dents + #n.panel
     if at < dents then for i = at + 1, math.min(dents, at + 3) do local d = pawn.CarDeformer:GetDeformation(n.dent[i]); local was = hurt.dent[i]; if d < 0.02 then hurt.dent[i] = nil elseif not was or math.abs(was[1] - d) > 0.015 then hurt.dent[i] = { d, own.brain.DeformationControls[i].DeformationRand } end; own.at = i end
     else local all = own.brain.CarPieceControls; local fixed
         for k = at + 1, math.min(last, at + 4) do local i = k - dents; local c = all[i + 1]; own.at = k
-            if not c.bDetached then hurt.panel[i] = 0; own.peak[i] = nil; if not own.rest[i] then own.rest[i] = place(c) elseif not fixed then fixed = true; local p, r = place(c), own.rest[i]; own.by = { p[1] - r[1], p[2] - r[2], p[3] - r[3] } end
-            elseif own.rest[i] then local s = open(now, place(c), own.rest[i], own.by); local m = own.peak[i]; if not m or s >= m[1] or now > m[2] then m = { s, now + 3 }; own.peak[i] = m end; hurt.panel[i] = m[1] end end end
+            if not c.bDetached then hurt.panel[i] = 0; own.peak[i] = nil; own.seen[i] = nil; if not own.rest[i] then own.rest[i] = place(c) elseif not fixed then fixed = true; local p, r = place(c), own.rest[i]; own.by = { p[1] - r[1], p[2] - r[2], p[3] - r[3] } end
+            elseif own.rest[i] then local v = open(now, place(c), own.rest[i], own.by); local s = math.min(v, own.seen[i] or 0); own.seen[i] = v; local m = own.peak[i]; if not m or s >= m[1] or now > m[2] then m = { s, now + 3 }; own.peak[i] = m end; hurt.panel[i] = m[1] end end end
     if own.at >= last then own.at = 0; own.blob = pack(hurt) end; return own.blob
 end
 

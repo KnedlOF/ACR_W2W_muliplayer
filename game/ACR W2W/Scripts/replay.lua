@@ -28,7 +28,7 @@ function R.record(others, now) -- every picture, after the cars were placed
     if t < last_t - 0.001 then cut(t) elseif t - last_t < 0.01 then return end; last_t = t
     for id, o in pairs(others) do local p = o.motion.shown; if p and o.pivot and not o.gone then
             local c = tape[id]; if c and c.car ~= o.car then c = nil end; if not c then c = { car = o.car, done = {}, open = {}, hurt = {} }; tape[id] = c end; c.name = o.name; c.slot = o.slot
-            local z, pitch, roll = p.z, p.pitch, p.roll; if o.state.flags % 2 == 1 and o.sane and o.body then z, pitch, roll = o.body[1], o.body[2], o.body[3] end
+            local z, pitch, roll = p.z, p.pitch, p.roll; if o.lie and o.state.flags % 2 == 1 then z = z + o.lie[1]; pitch = o.lie[2]; roll = o.lie[3] end
             if o.damage and o.damage ~= c.last_hurt then c.last_hurt = o.damage; c.hurt[#c.hurt + 1] = { t, o.damage }; if #c.hurt > 400 then table.remove(c.hurt, 1) end end
             if #c.open == 0 then c.from = t end; c.to = t
             c.open[#c.open + 1] = string.pack(FORM, t, p.x, p.y, z, round(turn(pitch) * 180, -32767, 32767), round(turn(p.yaw) * 180, -32767, 32767), round(turn(roll) * 180, -32767, 32767), round(p.steer * 100, -32767, 32767), round(p.rpm, 0, 65535), round(p.gas * 255, 0, 255), round(p.brake * 255, 0, 255), round(p.lamps, 0, 255))
@@ -57,11 +57,6 @@ function R.playing(now) -- is the replay on, and do we have cars for it?
     if checked == now then return was end; checked = now; local m = manager(now); local on = m ~= nil and next(tape) ~= nil and m:IsPlaying(true)
     if on and not was then was = true; for _, c in pairs(tape) do seal(c) end; fresh = 0 elseif was and not on then finish() end; return was
 end
-local function wheels(o, p, dt) -- the body with the physics lies somewhere else during a replay, so the wheels are turned here
-    local a = math.rad(p.yaw + 90); o.spin = ((o.spin or 0) - (p.vx * math.cos(a) + p.vy * math.sin(a)) * dt / 32) % (4 * math.pi); local sx, cx = math.sin(o.spin / 2), math.cos(o.spin / 2); local h = math.rad(p.steer) / 2; local sh, ch = math.sin(h), math.cos(h)
-    for _, w in ipairs(o.wheels) do if w[5] and ok(w[1]) then local x, y, z, q = sx, 0, 0, cx; if w[4] then x, y, z, q = ch * sx, sh * sx, sh * cx, ch * cx end; if w[3] then x, y, z, q = y, -x, q, -z end
-        w[1]:K2_SetRelativeTransform({ Translation = w[5], Rotation = { X = x, Y = y, Z = z, W = q }, Scale3D = { X = 1, Y = 1, Z = 1 } }, false, {}, true) end end
-end
 function R.any() return next(tape) ~= nil end -- main.lua keeps the cars (unseen) as long as they may be wanted for a replay: making one during a replay is asking for a crash
 -- hands: the functions of main.lua that place and hide a car: dress(c, now, turn, frame), away(c, gone), hurt(c, damage). The hidden bodies are left alone: moving them during a replay crashed the game.
 function R.step(others, now, dt, pc, hands)
@@ -72,7 +67,7 @@ function R.step(others, now, dt, pc, hands)
             if not s then hands.away(o, true); o.solid = nil else
                 s.t = now; s.seq = fresh; o.state = s; s.flags = 0; o.motion.last = s; local p = M.at(o.motion, now)
                 hands.away(o, false); if not o.solid then o.solid = true; o.actor:SetActorEnableCollision(false) end -- the game replays the cones by itself
-                o.p = p; o.sane = false; o.ahead = true; o.pos = { X = p.x, Y = p.y, Z = p.z }; local far = math.sqrt((p.x - eye.X) ^ 2 + (p.y - eye.Y) ^ 2 + (p.z - eye.Z) ^ 2); o.far = far < 30000 and math.min(far, 1100) or far; hands.dress(o, now, fresh, fresh); if far < 15000 then wheels(o, p, dt) end -- a camera beside the road looks at them through a long lens
+                o.p = p; o.ahead = true; o.pos = { X = p.x, Y = p.y, Z = p.z }; local far = math.sqrt((p.x - eye.X) ^ 2 + (p.y - eye.Y) ^ 2 + (p.z - eye.Z) ^ 2); o.far = far < 30000 and math.min(far, 1100) or far; hands.dress(o, now, fresh, fresh); -- a camera beside the road looks at them through a long lens
                 local quiet = still or math.abs(speed) > 2 or speed < 0; if o.sound and quiet ~= o.quiet then o.quiet = quiet; for _, x in ipairs(o.sound) do if ok(x) then x:SetVolume(quiet and 0 or 0.6) end end end
                 local hurt; for i = #c.hurt, 1, -1 do if c.hurt[i][1] <= t then hurt = c.hurt[i][2]; break end end; if hands.hurt and hurt and hurt ~= o.damage then o.damage = hurt; hands.hurt(o, hurt) end end end end
     for id, o in pairs(others) do if not tape[id] or tape[id].car ~= o.car then hands.away(o, true) end end

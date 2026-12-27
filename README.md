@@ -1,10 +1,10 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.6. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.7. No game file is changed.
 
-The others drive with the game's own physics: suspension, tyres on the ground, dust, leaves and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can lean on each other:** cars push each other away softly instead of being thrown around. Over the internet each of you sees a knock a little differently.
+The others' cars are the game's own cars: they follow the road under their wheels, and throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can lean on each other:** cars push each other away softly instead of being thrown around. Over the internet each of you sees a knock a little differently.
 
-What the game doesn't allow is a second driver at the pedals. So the others' cars are guided to where they really are, and the driver's hands don't move. Damage is shown on everybody's car: doors, bonnets and bumpers that hang or are gone. Dents are only seen on your own car.
+What the game doesn't allow is a second driver at the pedals. So the others' cars are shown where they really are instead of being driven on your PC, their driver's hands don't move, and you hear their engine but not their tyres. Damage is shown on everybody's car: doors, bonnets and bumpers that hang or are gone. Dents are only seen on your own car.
 
 ## Install (everybody)
 
@@ -40,7 +40,7 @@ The host can also set:
 - **Starting order:** by the last result, random, or chosen. With **CHOSEN**, click a player in the list to move them up.
 - **Start by itself:** turn it off to start with F9 when you like.
 
-It runs in the game's Free Practice, so it can't touch the leaderboards or the game's own online mode. The game's own start procedure and penalties are off while you are in a race of ours.
+It runs in the game's Free Practice, but only when you go there with **To the stage**: Free Practice from the game's own menu stays as it always was. It can't touch the leaderboards or the game's own online mode. The game's own start procedure and penalties are off while you are in a race of ours.
 
 ## Which address?
 
@@ -56,8 +56,8 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## If something is off
 
-- **"Not the same version":** everybody needs the same version of ACR W2W. 0.6 doesn't play with 0.5 or older.
-- **It runs slower with others close by:** real physics costs something. Three cars right around you take a quarter to a third of the frame rate while you drive in the pack (80 down to 45-65 on our test PC, in Sweden). When they are further away it costs much less.
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.7 doesn't play with 0.5 or older. It does connect with 0.6, but whoever still has 0.6 keeps its lags and crackling sound.
+- **It runs slower with others close by:** three more whole cars cost something. With three around you expect about a quarter less (88 down to 61-66 on our test PC, in Sweden).
 - **No Wheel to Wheel tile:** the zip is unpacked in the wrong place. `dwmapi.dll` must be next to `acr.exe`.
 - **A short hitch every second, even alone:** if you also use ACR Recce and moved its folder, open ACR Recce from the new place and put it in the game again.
 - **A short hitch when others come or go:** the game's physics sorts them in. It passes after a few seconds.

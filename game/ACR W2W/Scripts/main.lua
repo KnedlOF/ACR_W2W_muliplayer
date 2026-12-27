@@ -1,7 +1,7 @@
 -- ACR W2W, the part inside Assetto Corsa Rally: shows the other players' cars on your stage and runs the start.
 -- The network runs in the library in the net folder, inside the game too; both talk through small files in the link folder. No game file is changed.
 -- It only does something in Free Practice, offline, while you are in a race of the Wheel to Wheel page: nothing it does can reach the game's own leaderboards or lobbies.
-local U = require("UEHelpers"); local M = require("motion"); local N, F = require("notes"), require("finish"); local tape, scars = require("replay"), require("damage")
+local U = require("UEHelpers"); local M = require("motion"); local N, F = require("notes"), require("finish"); local tape, scars, dust = require("replay"), require("damage"), require("dust")
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*[/\\])") or ""
 local function log(s) print("[ACR W2W] " .. tostring(s) .. "\n") end
 local link = here .. "../link/"
@@ -63,38 +63,33 @@ local CARS = {}; for n in ([[AlfaRomeoGiuliaGTA1300Junior/AlfaRomeoGiuliaGTAJuni
     HyundaiI20NRally2/HyundaiI20NRally2 LanciaDeltaHFIntegraleEvo/LanciaDeltaHFIntegraleEvo LanciaDeltaS4Evo2GroupS/LanciaDeltaS4Evo2GroupS LanciaDeltaS4GroupB/LanciaDeltaS4GroupB LanciaFulviaCoupeHF/LanciaFulviaCoupeHF LanciaRally037Evo2/LanciaRally037Evo2
     LanciaStratosHF/LanciaStratosHF MiniCooperS1275/MiniCooperS1275 Peugeot206WRC/Peugeot206WRC Peugeot208Rally4/Peugeot208Rally4 Peugeot306IIMaxi/Peugeot306IIMaxi SkodaFabiaRSRally2/SkodaFabiaRSRally2 SubaruImprezaS3/SubaruImprezaS3 VWPoloGTIR5/VWPoloGTIR5]]):gmatch("%S+") do CARS[n] = true end
 local WHEELS = { "LF", "RF", "LR", "RR" }
--- The game's own rally cars with the game's own physics: engine, suspension and tyres on the ground, dust, leaves, mud, contact. What the game doesn't
--- allow is a second driver at the pedals. So the car rolls in neutral and is pushed to where the other player is, only by its speed. Its tyres
--- keep it pointing where it goes; the angle of a slide, the turned front wheels and the sound of the engine are put on top.
+-- The game's own rally cars, placed picture by picture where their driver has them. The game can't make such a car without a body in its physics, and a body
+-- nobody steers ends up in banks, on its side or in another car: that took the game's one thread for physics so long that everything stood still. So the
+-- bodies are kept far up in the sky, where they touch nothing, and height, tilt, wheels and dust of the cars you see come from the road under them.
 local UNSEEN = { "SplineTracker", "Respawn", "CarInputController", "VRChaseCameraSpringArmFar", "VRChaseCameraSpringArmNear", "GaugeCockpit", "CockpitLighting" } -- of no use in somebody else's car
-local FINE = { "CarFX", "VehicleFXMaskZone", "FrontWindshieldComponent", "RearWindShieldComponent", "LeftSideWindShieldComponent", "RightSideWindShieldComponent", "Wipers", "SuspensionsMesh" } -- can't be seen from far away
+local FINE = { "CarFX", "VehicleFXMaskZone", "FrontWindshieldComponent", "RearWindShieldComponent", "LeftSideWindShieldComponent", "RightSideWindShieldComponent", "Wipers" } -- can't be seen from far away
 local CREW = { "Driver", "CoDriver", "Pacenotes", "DriverAnimations", "CoDriverAnimations" } -- once they sit they stay as they are; and all that hangs on them
-local PULL, PUSH, LOST, ROOM = 7, 900, 1000, 460 -- per second; cm/s; further off than this it is put there; a car's length
+local SKY, NEST, DEEP = 2000000, 5000, 1500000 -- how high the bodies are, cm; how far apart; how far one may fall before it is put up again (that takes minutes)
 local Snd = StaticFindObject("/Script/FMODStudio.Default__FMODBlueprintStatics"); local NONE = FName("None"); local RPM, LOAD = FName("rpmEngine"), FName("loadEngine")
 local others, me = {}, {} -- by player id; you
 local function turn(a) return (a + 180) % 360 - 180 end
 -- No car is ever destroyed while the stage is there. The game numbers its cars, gives a destroyed car's number to the next one, and still finds the old car under it: that crashed the game. So a car nobody needs waits unseen for the next player with the same car.
-local quiet, spare = 0, 0 -- no car is made before this moment; and a number for cars that wait
+local quiet, spare, nests = 0, 0, 0 -- no car is made before this moment; and a number for cars that wait
 local function forget(c) c.actor = nil; c.sound = nil; c.pivot = nil; c.pos = nil end
 local function ticks(a, list, on) for _, k in ipairs(list) do pcall(function() if ok(a[k]) then a[k]:SetComponentTickEnabled(on) end end) end end
-local function spot(p, up) local q = KM:Conv_RotatorToQuaternion({ Pitch = p.pitch, Yaw = p.yaw, Roll = p.roll }); return { Translation = { X = p.x, Y = p.y, Z = p.z + up }, Rotation = { X = q.X, Y = q.Y, Z = q.Z, W = q.W }, Scale3D = { X = 1, Y = 1, Z = 1 } } end
-local function room(c, p, mine, reach) -- two solid cars in one place would be thrown through the air
-    local function near(x, y, z) return ((p.x or p.X) - x) ^ 2 + ((p.y or p.Y) - y) ^ 2 + ((p.z or p.Z) - z) ^ 2 < (reach or ROOM) ^ 2 end; if near(mine.X, mine.Y, mine.Z) then return false end
-    for _, o in pairs(others) do if o ~= c and ok(o.actor) then local l = o.actor:K2_GetActorLocation(); if near(l.X, l.Y, l.Z) then return false end end end; return true
-end
 -- The car keeps an empty part where its shape was. With nothing there the game crashed when the car touched something or came to a marshal's tape: it asks that part whose shape it is.
 local function empty_shape(a) local m = a.p_mesh_colliders_manager; if not ok(m) then return end; local new = StaticConstructObject(m:GetClass(), a); m:K2_DestroyComponent(a); a.p_mesh_colliders_manager = new end
 -- The game's marshal tape looks into every car that comes near, for the very part that is taken out of these cars in `show`: that crashed the game. So tape must never notice them.
 local function unseen_by_tape(a) for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.PrimitiveComponent"))) do local o = e.get and e:get() or e; if o:IsValid() then o:SetGenerateOverlapEvents(false) end end end
-local function spawn(c, p, mine)
+local function spawn(c, p)
     local name = CARS[c.car] and c.car or "CitroenXsaraWRC/CitroenXsaraWRC"; if name ~= c.car then log("no such car here: " .. c.car) end -- a car mod only they have
     local dir, n = name:match("^(.-)/(.+)$"); local path = "/Game/Data/Vehicles/" .. dir .. "/BC_" .. n .. ".BC_" .. n .. "_C"; local class = StaticFindObject(path); if not ok(class) then LoadAsset(path); class = StaticFindObject(path) end; if not ok(class) then c.failed = 20; log("can't load " .. path); return end
-    local free = room(c, p, mine); local t = spot(free and p or { x = p.x + 700, y = p.y + 260 * (c.slot or 1), z = p.z, pitch = 0, roll = 0, yaw = p.yaw }, free and (c.state.flags % 2 == 1 and 30 or 3) or 800); local a = G:BeginDeferredActorSpawnFromClass(U.GetWorld(), class, t, 1, nil, 0); if not ok(a) then c.failed = 5; return end
+    nests = nests + 1; c.top = p.z + SKY + nests * NEST; local t = { Translation = { X = p.x, Y = p.y, Z = c.top }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Scale3D = { X = 1, Y = 1, Z = 1 } }; local a = G:BeginDeferredActorSpawnFromClass(U.GetWorld(), class, t, 1, nil, 0); if not ok(a) then c.failed = 5; return end
     -- not solid for the game's car physics: that threw cars into the air at the lightest touch. Contact is done in `touch`
     try("shape", function() a.p_box_colliders_manager.BoxCollidersParameters:Empty() end) -- the other half goes in `show`: the game needs it while the car is made
     a.bInitializePhysics = true; a.AutoPossessAI = 0; a.AutoPossessPlayer = 0; G:FinishSpawningActor(a, t, 0); a:SetActorEnableCollision(false); a:SetActorHiddenInGame(true); ticks(a, UNSEEN, false) -- the physics has its own collisions
     unseen_by_tape(a)
-    c.actor = a; c.age = 0; c.fine = true; c.off = 0; c.steer = 0; c.wrong = 0; log("car of " .. c.name .. ": " .. n)
+    c.actor = a; c.age = 0; c.fine = true; c.off = 0; c.steer = 0; c.spin = 0; log("car of " .. c.name .. ": " .. n)
 end
 -- lamps: the glass of a car's lights has a switch for each kind
 local LAMPS = { "Lights_FL_Component", "Lights_FR_Component", "Lights_RL_Component", "Lights_RR_Component", "Boot_Component" }
@@ -120,8 +115,14 @@ local function glow(c, p, now)
     if c.pops and now >= c.pop then c.pops = c.pops > 1 and c.pops - 1 or nil; c.pop = now + 0.09 + math.random() * 0.12
         local pipes = a.ExhaustParticles.BackfireParticleComponents; for i = 1, #pipes do local b = pipes[i]; if ok(b) then if not c.fire then local fire = StaticFindObject("/Game/Effects/Vehicles/Exhaust/NS_ExhaustBackfire.NS_ExhaustBackfire"); if ok(fire) then b:SetAsset(fire, true) end end; b:Activate(true) end end; c.fire = true end
 end
+local function hanging(a) -- where the wheels are. Until the game has worked a new car out for the first time it says nonsense, kilometres away
+    local at = {}; for i = 0, 3 do local t = a:GetLocalWheelTransform(i).Translation; if math.abs(t.X) > 130 or math.abs(t.X) < 30 or math.abs(t.Y) > 220 or math.abs(t.Y) < 50 or math.abs(t.Z) > 80 then return end; at[i + 1] = { t.X, t.Y, t.Z } end; return at
+end
+local function whole(m, from) -- are all joints of this part where the car is? One that was worked out from such nonsense reaches up into the sky as a black line
+    for i = 0, m:GetNumBones() - 1 do local l = m:GetSocketLocation(m:GetBoneName(i)); if math.abs(l.X - from.X) + math.abs(l.Y - from.Y) + math.abs(l.Z - from.Z) > 900 then return false end end; return true
+end
 local function settle(c) -- a few pictures later: everything that can be seen goes on one hinge, so that it can be turned on its wheels
-    local a = c.actor; local pivot = a.Cameras; local leave = { Cameras = true, Mass = true, BoxOverlapComponent = true, FuelTank = true, RidePickupPointF = true, RidePickupPointR = true }; local root = a:K2_GetRootComponent():GetFName():ToString()
+    local a = c.actor; local pivot = a.Cameras; local leave = { SuspensionsMesh = true, Cameras = true, Mass = true, BoxOverlapComponent = true, FuelTank = true, RidePickupPointF = true, RidePickupPointR = true }; local root = a:K2_GetRootComponent():GetFName():ToString()
     for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SceneComponent"))) do
         local o = e.get and e:get() or e; local n = o:GetFName():ToString(); local up = o.AttachParent; if ok(up) and up:GetFName():ToString() == root and not leave[n] and not n:find("Niagara") then o:K2_AttachToComponent(pivot, NONE, 0, 0, 0, false) end
     end
@@ -137,7 +138,7 @@ local function settle(c) -- a few pictures later: everything that can be seen go
             rim:K2_AttachToComponent(pivot, NONE, 1, 1, 1, false); for _, k in ipairs({ "TyreMesh_", "RimBlur_", "TyreBlur_", "Disc_" }) do pcall(function() if ok(a[k .. w]) then a[k .. w]:K2_AttachToComponent(rim, NONE, 1, 1, 1, false) end end) end
             c.wheels[#c.wheels + 1] = { rim, i - 1, i % 2 == 0, i < 3 } end end
     -- the game moves these with its hidden body, not with the one you see: a caliper ended up floating beside a door
-    for _, w in ipairs(WHEELS) do local o = a["Caliper_" .. w]; if ok(o) then o:SetVisibility(false, true) end end; c.arms = a.SuspensionsMesh; c.shown = true
+    for _, w in ipairs(WHEELS) do local o = a["Caliper_" .. w]; if ok(o) then o:SetVisibility(false, true) end end; c.arms = a.SuspensionsMesh; if ok(c.arms) then c.arms:SetVisibility(false, false); c.arms.VisibilityBasedAnimTickOption = 0; c.arms:SetComponentTickEnabled(true) end; c.arms_at = 0; c.shown = true
     c.pivot = pivot; c.lamps = {}; a.CarLights.bAutomaticLightsEnabled = false; for _, k in ipairs(LAMPS) do for _, m in ipairs(lamps_of(a, k)) do c.lamps[#c.lamps + 1] = m end end
     pivot:SetAbsolute(true, true, false); a:SetActorHiddenInGame(false)
 end
@@ -161,77 +162,60 @@ local function touch(x, y, z, yaw)
     for i = -1, 1 do for j = -1, 1 do local dx, dy = x + ac * 122 * i - n.x - bc * 122 * j, y + as * 122 * i - n.y - bs * 122 * j; local d = math.sqrt(dx * dx + dy * dy); if 196 - d > deep and d > 1 then deep = 196 - d; nx = dx / d; ny = dy / d end end end
     if nx then return deep, nx, ny end
 end
--- A body nobody steers comes to lie in a bank or on its side, and the game's physics counts thousands of touches there, until everything stands still. So a car that waits is up in the air, where it touches nothing, and is lifted again before it is down.
-local nests = 0
-local function lift(c, now)
-    if not ok(c.actor) or now - (c.high or -99) < 10 and now >= (c.high or 0) then return end; if not c.nest then nests = nests + 1; c.nest = nests end; if not c.high then local l = c.actor:K2_GetActorLocation(); c.over = { x = l.X, y = l.Y, z = l.Z + 200000 + c.nest * 2000, pitch = 0, roll = 0, yaw = 0 } end
-    c.high = now; c.actor:SetPhysicsTransform(spot(c.over, 0), true); c.actor:SetVelocityCMS({ X = 0, Y = 0, Z = 0 })
-end
-local function lift_all(now) for _, c in pairs(others) do if c.gone then c.gone_at = c.gone_at or now; if now - c.gone_at > 2 or now < c.gone_at then lift(c, now) end else c.gone_at = nil end end end
-local function blocked(c, p, now, mine, reach) -- is another body there? Then this one waits above
-    if room(c, p, mine, reach) then c.stuck = nil; return false end; c.stuck = c.stuck or now; if now - c.stuck > 0.4 or now < c.stuck then lift(c, now) end; return true
-end
-local function laps(c, l, yaw, mine) -- does this body stand in another one? Each is three circles, as in `touch`
-    local function into(o, turned) local gx, gy = o.X - l.X, o.Y - l.Y; if gx * gx + gy * gy > 440 ^ 2 or math.abs(o.Z - l.Z) > 170 then return false end
-        local a, b = math.rad(yaw + 90), math.rad(turned + 90); local ac, as, bc, bs = math.cos(a) * 122, math.sin(a) * 122, math.cos(b) * 122, math.sin(b) * 122
-        for i = -1, 1 do for j = -1, 1 do if (gx + bc * j - ac * i) ^ 2 + (gy + bs * j - as * i) ^ 2 < 185 ^ 2 then return true end end end; return false end
-    if into(mine, me.n.yaw) then return true end; for _, o in pairs(others) do if o ~= c and not o.high and ok(o.actor) and into(o.actor:K2_GetActorLocation(), o.actor:K2_GetActorRotation().Yaw) then return true end end; return false
+local function keep_up(now) -- all it takes for the bodies: one look a second, and one push every few minutes. Never two in one picture
+    for _, c in pairs(others) do if c.top and ok(c.actor) then local l = c.actor:K2_GetActorLocation(); if l.Z < c.top - DEEP then
+        c.actor:SetPhysicsTransform({ Translation = { X = l.X, Y = l.Y, Z = c.top }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Scale3D = { X = 1, Y = 1, Z = 1 } }, true); c.actor:SetVelocityCMS({ X = 0, Y = 0, Z = 0 }); return end end end
 end
 local function away(c, on) -- a player who is gone for a moment: their car waits unseen, instead of being made anew
-    if c.gone == on or not ok(c.actor) then return end; c.gone = on; if c.pivot then c.actor:SetActorHiddenInGame(on); c.actor:SetActorEnableCollision(not on) end; for _, s in ipairs(c.sound or {}) do if ok(s) then s:SetVolume(on and 0 or LOUD) end end; if on then c.p = nil; c.pos = nil; c.near = nil end
+    if c.gone == on or not ok(c.actor) then return end; c.gone = on; if c.pivot then c.actor:SetActorHiddenInGame(on); c.actor:SetActorEnableCollision(not on) end; for _, s in ipairs(c.sound or {}) do if ok(s) then s:SetVolume(on and 0 or LOUD) end end; if on then try("dust off", function() dust.stop(c) end); c.p = nil; c.pos = nil; c.near = nil; c.lie = nil end
 end
 local function left_over(c) -- a car whose player is gone goes to the next one with the same car
     local here, mine = {}, nil; for _, x in ipairs(app.cars) do here[x.id] = true end; for id, o in pairs(others) do if not here[id] and o.car == c.car and ok(o.actor) and o.pivot then mine = id end end
-    if mine then local o = others[mine]; others[mine] = nil; o.motion = M.new(); o.damage = nil; o.scarred = nil; o.idle = nil; o.lost = 0; o.wrong = 1; o.wait = 0.2; o.stuck = nil; o.taped = nil; return o end
+    if mine then local o = others[mine]; others[mine] = nil; o.motion = M.new(); o.damage = nil; o.scarred = nil; o.lie = nil; o.taped = nil; return o end
 end
--- The car you see stands exactly where its driver has it (see `dress`). Under it, unseen, rolls the body with the game's physics: for the wheels, the dust and the tracks. It may slip, tip over or get lost without anybody noticing.
-local function show(c, p, dt, mine, now) -- every other picture: where they are. It only reads, nothing here makes the game wait
+local function show(c, p, dt, mine, now) -- every other picture: where they are
     c.p = nil; if c.failed then c.failed = c.failed - dt; if c.failed > 0 then return end; c.failed = nil end
-    if c.actor and not ok(c.actor) then forget(c) end; if not c.actor then if now < quiet and quiet - now < 5 then return end; quiet = now + 1; spawn(c, p, mine); if not c.actor then return end end; local a = c.actor
-    c.age = c.age + 2; if c.age < 8 then return end; if not c.soft then c.soft = true; unseen_by_tape(a); try("shape", function() empty_shape(a) end) end; if c.age == 40 then try("hinge", function() settle(c) end) end; away(c, false)
+    if c.actor and not ok(c.actor) then forget(c) end; if not c.actor then if now < quiet and quiet - now < 5 then return end; quiet = now + 1; spawn(c, p); if not c.actor then return end end; local a = c.actor
+    c.age = c.age + 2; if c.age < 8 then return end; if not c.soft then c.soft = true; unseen_by_tape(a); try("shape", function() empty_shape(a) end) end; if not c.pivot then if c.age >= 40 and hanging(a) then c.good = (c.good or 0) + 1; if c.good == 15 then try("hinge", function() settle(c) end) end end; return end; away(c, false)
     local dx, dy, dz = p.x - mine.X, p.y - mine.Y, p.z - mine.Z; local far = math.sqrt(dx * dx + dy * dy + dz * dz); c.pos = { X = p.x, Y = p.y, Z = p.z }; c.far = far
-    if c.idle then c.sane = false; c.body = nil else local l, r = a:K2_GetActorLocation(), a:K2_GetActorRotation(); local loose = c.state.flags % 2 == 1; c.body = loose and { l.Z, r.Pitch, r.Roll } or nil -- does it stand on its wheels, and where it should?
-        c.sane = c.age > 60 and (p.x - l.X) ^ 2 + (p.y - l.Y) ^ 2 < 400 ^ 2 and math.abs(p.z - l.Z) < 120 and (loose and math.max(math.abs(r.Pitch), math.abs(r.Roll)) - 10 or math.max(math.abs(turn(p.pitch - r.Pitch)), math.abs(turn(p.roll - r.Roll)))) < 20 end
     c.p = p; c.near = far < 700 and { p.x, p.y, p.z, p.yaw, p.vx, p.vy } or nil
 end
--- Every push makes the game wait for its physics, 5 ms and more: done every other picture that was the stutter with others around. So all bodies are pushed in one go, a few times a second, and roll on by themselves in between. A car that stands where it should isn't touched.
-local function strayed(c, since, now, mine) -- has it rolled away from where it should be? Looking costs nothing
-    local a, p = c.actor, c.p; if not p or not ok(a) then return false end; if c.far > (c.idle and 11000 or 13000) then c.idle = c.idle or now; return now - c.idle > 1.5 or now < c.idle end; if c.idle then c.idle = nil; c.wrong = 1; c.wait = 0.2; return true end; if c.far > 6000 and since < 0.25 then return false end; -- far away its body only has to be somewhere near: it is put there now and then
-    if since > 0.5 then return true end; if c.high then return now - c.high > 1.5 or now < c.high end; if c.deep then return true end; if since > 0.12 and laps(c, a:K2_GetActorLocation(), a:K2_GetActorRotation().Yaw, mine) then c.deep = now; return true end
-    local l, v = a:K2_GetActorLocation(), a:GetVelocityCMS(); return (p.x - l.X) ^ 2 + (p.y - l.Y) ^ 2 > 80 ^ 2 or (p.vx - v.X) ^ 2 + (p.vy - v.Y) ^ 2 > 200 ^ 2 or math.abs(p.z - l.Z) > 200
+-- The road under a car. A real player's news says how the car lies; a test driver only knows the middle of the road, so its car is laid on the ground here.
+local BLACK = { R = 0, G = 0, B = 0, A = 0 }; local solid = {} -- what is no ground: the cars
+local function ground(x, y, z) local hit = {}; if not K:LineTraceSingle(pc, { X = x, Y = y, Z = z + 90 }, { X = x, Y = y, Z = z - 160 }, 0, false, solid, 0, hit, true, BLACK, BLACK, 0) then return nil end; return hit.ImpactPoint.Z end
+local HANG, SINK = 6.5, 2 -- a wheel hangs this much lower than it stands, cm; and tyres press into the road
+local function measure(c) -- where the wheels sit: read from the body while it falls, so they hang
+    local at = hanging(c.actor); if not at then return end; for _, q in ipairs(at) do q[3] = q[3] + HANG end
+    for i, w in ipairs(WHEELS) do local r = 32; pcall(function() r = c.actor["TyreMesh_" .. w].StaticMesh:GetBounds().BoxExtent.Z end); at[i][4] = r - SINK end
+    c.at = at; c.up = (at[1][4] - at[1][3] + at[2][4] - at[2][3] + at[3][4] - at[3][3] + at[4][4] - at[4][3]) / 4 -- the car's own zero above the road
+    for _, w in ipairs(c.wheels) do local q = at[w[2] + 1]; w[5] = { X = q[1], Y = q[2], Z = q[3] }; w[6] = q end
 end
--- Two bodies in the very same place: the game's physics never finished sorting them out, and the game stood still. So a body never goes where another one is; the car you see does.
-local function follow(c, dt, now, mine)
-    local a, p = c.actor, c.p; if not p or not ok(a) then return end; local l, r = a:K2_GetActorLocation(), a:K2_GetActorRotation(); local ex, ey, ez = p.x - l.X, p.y - l.Y, p.z - l.Z
-    local loose = c.state.flags % 2 == 1; local off = turn(p.yaw - r.Yaw); local v2 = p.vx * p.vx + p.vy * p.vy; local moving = v2 > 300 ^ 2
-    local tilt = loose and math.max(math.abs(r.Pitch), math.abs(r.Roll)) - 30 or math.max(math.abs(turn(p.pitch - r.Pitch)), math.abs(turn(p.roll - r.Roll))); if c.idle then if now - c.idle > 1.5 or now < c.idle then c.idle = now; if blocked(c, p, now, mine, 300) then return end; c.high = nil; a:SetPhysicsTransform(spot(p, 3), true); a:SetVelocityCMS({ X = 0, Y = 0, Z = 0 }) end; return end; 
-    if c.deep then if not laps(c, l, r.Yaw, mine) then c.deep = nil elseif now - c.deep > 0.3 or now < c.deep then c.deep = nil; c.wrong = 0; lift(c, now); return end end; if c.high and now - c.high < 1.5 and now >= c.high then return end
-    local bad = ex * ex + ey * ey > LOST ^ 2 or math.abs(ez) > (loose and 400 or 200) or tilt > 25 or moving and math.abs(off) > 65
-    c.wrong = bad and c.wrong + dt or 0; c.calm = bad and 0 or (c.calm or 0) + dt; if c.calm > 4 then c.wait = 0.2 end
-    if c.wrong > (c.wait or 0.2) then if blocked(c, p, now, mine, 400) then return end; c.high = nil; c.wrong = 0; c.wait = math.min(4, (c.wait or 0.2) * 2); c.lost = (c.lost or 0) + 1 -- again and again: less and less often
-        if c.lost <= 5 or c.lost % 50 == 0 then log(string.format("%s: body put back, time %d: %.1f m off, height %.1f m, tilt %.0f, turned %.0f, %.0f m from you", c.name, c.lost, math.sqrt(ex * ex + ey * ey) / 100, ez / 100, tilt, off, c.far / 100)) end
-        local q = loose and { x = p.x, y = p.y, z = p.z, pitch = 0, roll = 0, yaw = p.yaw } or p; a:SetPhysicsTransform(spot(q, loose and 30 or 3), true); a:SetVelocityCMS({ X = p.vx, Y = p.vy, Z = 0 }); return end
-    if v2 < 30 ^ 2 and ex * ex + ey * ey < 60 ^ 2 then local v = a:GetVelocityCMS(); if v.X * v.X + v.Y * v.Y < 30 ^ 2 then return end end
-    if c.high or not room(c, p, mine, 150) then return end
-    local pull = math.min(PULL, 0.8 / math.max(dt, 0.01)); local px, py = ex * pull, ey * pull; local push = math.sqrt(px * px + py * py); if push > PUSH then px = px * PUSH / push; py = py * PUSH / push end; a:SetVelocityCMS({ X = p.vx + px, Y = p.vy + py, Z = a:GetVelocityCMS().Z })
+local function feel(c, p, dt) -- the road under each wheel. For a test driver's car also how it lies
+    local a = math.rad(p.yaw); local cx, cy, sx, sy = math.cos(a), math.sin(a), -math.sin(a), math.cos(a); local g, all, loose = {}, true, c.state.flags % 2 == 1 -- its X to the side, its Y ahead
+    for i, q in ipairs(c.at) do g[i] = ground(p.x + cx * q[1] + sx * q[2], p.y + cy * q[1] + sy * q[2], p.z + (loose and c.lie and c.lie[1] or 0)); all = all and g[i] end
+    if loose then
+        if all then local at = c.at; local wide, long = at[1][1] - at[2][1], at[1][2] - at[3][2]; local front, back = (g[1] + g[2]) / 2, (g[3] + g[4]) / 2; local lean = ((g[1] + g[3]) - (g[2] + g[4])) / 2
+            local r = KM:MakeRotFromYZ({ X = sx * long, Y = sy * long, Z = front - back }, KM:Cross_VectorVector({ X = cx * wide, Y = cy * wide, Z = lean }, { X = sx * long, Y = sy * long, Z = front - back }))
+            local h = back + (front - back) * -at[3][2] / long + c.up - p.z; local l = c.lie; if not l then c.lie = { h, r.Pitch, r.Roll } else local k = math.min(1, dt * 9); l[1] = l[1] + (h - l[1]) * k; l[2] = l[2] + turn(r.Pitch - l[2]) * k; l[3] = l[3] + turn(r.Roll - l[3]) * k end end
+        return end
+    if not all then return end; local sp, sr = math.sin(math.rad(p.pitch)), math.sin(math.rad(p.roll)) -- a real car: each wheel goes up and down with the road
+    for _, w in ipairs(c.wheels) do local q = w[6]; local z = g[w[2] + 1] - (p.z + sp * q[1] - sr * q[2]) + q[4]; z = math.max(q[3] - 6, math.min(q[3] + 7, z)); w[5].Z = w[5].Z + (z - w[5].Z) * math.min(1, dt * 25) end
 end
+local function lay(c, p) local l = c.lie; if l and c.state.flags % 2 == 1 then return setmetatable({ z = p.z + l[1], pitch = l[2], roll = l[3] }, { __index = p }) end; return p end -- never into p itself: the network goes on from that
 local function dress(c, now, turn_of, frame) -- close by every picture, further away and behind you less often
-    local a, far = c.actor, c.far; if not c.p or not c.pivot or not ok(a) then return end
-    turn_of = turn_of + c.id; local near = far < 1200 and 2 or far < (c.ahead and 4000 or 1500) and 3 or far < 12000 and 6 or 12; -- the wheels: they cost more than all the rest, and turn too fast to be followed
-    local move = far < (c.ahead and 20000 or 1500) and 1 or far < 20000 and 2 or 4; local wheels = turn_of % near == 1; if turn_of % move ~= 0 and not wheels then return end
-    local p = M.at(c.motion, now); if not p then return end; if c.state.flags % 2 == 1 and c.sane and c.body then p.z = c.body[1]; p.pitch = c.body[2]; p.roll = c.body[3] end -- a test driver only knows the road, not how the car sits on it
+    local a, far = c.actor, c.far; if not c.p or not c.pivot or not ok(a) then return end; if not c.at then measure(c); if not c.at then return end end
+    if c.arms and now > c.arms_at then c.arms_at = now + 0.5; c.looked = (c.looked or 0) + 1; if c.looked > 2 and (not ok(c.arms) or whole(c.arms, c.arms:K2_GetComponentLocation())) then if ok(c.arms) then c.arms:SetComponentTickEnabled(false); c.arms:K2_AttachToComponent(c.pivot, NONE, 0, 0, 0, false); c.arms:SetVisibility(true, false) end; c.arms = nil end end -- the arms are shaped by the body up in the sky: only when they are done they come down to the car, and stay as they are
+    turn_of = turn_of + c.id; local near = far < 1200 and 1 or far < (c.ahead and 6000 or 1500) and 2 or far < 12000 and 4 or 12 -- the wheels: they turn too fast to be followed
+    local move = far < (c.ahead and 25000 or 1500) and 1 or far < 25000 and 2 or 4; local wheels = turn_of % near == 0; if turn_of % move ~= 0 and not wheels then return end
+    local p = M.at(c.motion, now); if not p then return end; if turn_of % (far < 3000 and 3 or far < 12000 and 6 or 16) == 0 or not c.lie and c.state.flags % 2 == 1 then local dt = math.min(0.4, now - (c.felt or now)); c.felt = now; if far < 5000 or c.state.flags % 2 == 1 then feel(c, p, dt) end end; p = lay(c, p)
     c.pivot:K2_SetWorldLocationAndRotation({ X = p.x, Y = p.y, Z = p.z }, { Pitch = p.pitch, Yaw = p.yaw, Roll = p.roll }, false, {}, true); if not wheels then return end
     local dt = math.min(0.2, now - (c.dressed or now)); c.dressed = now; local fine = far < (c.fine and 7000 or 6000); if fine ~= c.fine then c.fine = fine; ticks(a, FINE, fine) end
     c.steer = c.steer + (p.steer - c.steer) * math.min(1, dt * 15)
-    if far < 12000 then for _, w in ipairs(c.wheels) do
-        local t = a:GetLocalWheelTransform(w[2]); local q, z = t.Rotation, t.Translation; local x, y, s, o = q.X, q.Y, q.Z, q.W
-        if c.sane then local e = w[6]; if not e then e = { z.X, z.Y, z.Z, 0 }; w[6] = e end; e[4] = math.min(200, e[4] + 1); local k = 1 / e[4]; e[1] = e[1] + (z.X - e[1]) * k; e[2] = e[2] + (z.Y - e[2]) * k; e[3] = e[3] + (z.Z - e[3]) * k -- where this wheel mostly sits: it can't be far from there, whatever the hidden body does
-            w[5] = { X = math.max(e[1] - 5, math.min(e[1] + 5, z.X)), Y = math.max(e[2] - 5, math.min(e[2] + 5, z.Y)), Z = math.max(e[3] - 14, math.min(e[3] + 14, z.Z)) }
-        elseif w[6] then w[5] = { X = w[6][1], Y = w[6][2], Z = w[6][3] } elseif not w[5] then w[5] = { X = z.X, Y = z.Y, Z = z.Z } end
-        if w[4] then local h = math.rad(c.steer) / 2; local sh, ch = math.sin(h), math.cos(h); x, y, s, o = ch * x - sh * y, ch * y + sh * x, ch * s + sh * o, ch * o - sh * s end -- turned by the steering
-        if w[3] then x, y, s, o = y, -x, o, -s end -- the wheels on the right are the same ones the other way round
-        w[1]:K2_SetRelativeTransform({ Translation = w[5], Rotation = { X = x, Y = y, Z = s, W = o }, Scale3D = { X = 1, Y = 1, Z = 1 } }, false, {}, true)
-    end end
+    if far < 12000 then local h = math.rad(p.yaw + 90); local v = p.vx * math.cos(h) + p.vy * math.sin(h); c.spin = (c.spin - v * dt / c.at[1][4]) % (4 * math.pi); local sp, cp = math.sin(c.spin / 2), math.cos(c.spin / 2); h = math.rad(c.steer) / 2; local sh, ch = math.sin(h), math.cos(h)
+        for _, w in ipairs(c.wheels) do local x, y, s, o = sp, 0, 0, cp; if w[4] then x, y, s, o = ch * sp, sh * sp, sh * cp, ch * cp end -- turned by the steering
+            if w[3] then x, y, s, o = y, -x, o, -s end -- the wheels on the right are the same ones the other way round
+            w[1]:K2_SetRelativeTransform({ Translation = w[5], Rotation = { X = x, Y = y, Z = s, W = o }, Scale3D = { X = 1, Y = 1, Z = 1 } }, false, {}, true) end end
+    if turn_of % 4 == 0 or far > 1500 then try("dust", function() dust.show(c, p, far) end) end
     if not c.muted and frame % 30 < 2 then try("silence", function() silence(c) end) end; try("sound", function() sound(c, p, far, dt) end)
     if far < 30000 then try("lamps", function() glow(c, p, now) end) end
 end
@@ -259,6 +243,7 @@ local function clock(s) return string.format("%d:%04.1f", s // 60, s % 60) end
 -- ------------------------------------------------------------------ the race
 local LEAD, GAP, race, my_go, done, mark, hold, begin, wants = 1200, 900, nil, 0, -1, 0, nil, 0, false -- the grid: first car 12 m before the line, 9 m between cars, left and right in turn (Bridge.cs has the same)
 RegisterKeyBind(Key.F9, function() wants = true end)
+local counting = false -- the last five seconds before the start
 -- The game's own start is skipped, and then its race may never count as running: no clock, no distance, no co-driver. So that is told to it here.
 local told, told_by
 local splits = {} -- the time at the end of each sector, in seconds since GO
@@ -267,7 +252,8 @@ local function lap(s) return s >= 60 and string.format("%d:%04.1f", s // 60, s %
 local function chime(name) pcall(function() local e = StaticFindObject("/Game/Events/Ui/Race/" .. name .. "." .. name); if ok(e) then Snd:PlayEvent2D(pc, e, true) end end) end
 local flash, flash_until, flash_colour = "", 0, WHITE
 local function game_clock(now)
-    local d = pc.PlayerRaceSectorsTracker.RaceStateData; if not ok(d) then return end; if d.Phase >= 1 and d.Phase <= 5 then d.Phase = 6; d:OnRep_RacePhase() end
+    local d = pc.PlayerRaceSectorsTracker.RaceStateData; if not ok(d) then return end; if counting and now < my_go then d.Phase = 5; return end -- the phase in which the game's co-driver counts down
+    if d.Phase >= 1 and d.Phase <= 5 then d.Phase = 6; d:OnRep_RacePhase() end
     if d.Phase ~= 6 then return end; local run = race and app.phase ~= 0 and now >= my_go and race or false; if told == run and not run then return end
     local g = told and ok(told_by) and told_by or live("BC_RaceGameState_C"); told_by = g; if run and g and told == run then local t = done >= 0 and done / 1000 or now - my_go; local still = done >= 0 and 0 or 1; local off = d.RaceStartTime - (g:GetServerWorldTimeSeconds() - t); if math.abs(d.RaceTime - t) > 0.05 * still then d.RaceTime = t end; if done >= 0 then d.RaceStartTime = g:GetServerWorldTimeSeconds() - t; return end; if math.abs(off) < 0.15 then return end end; told = run -- the game's clock falls behind a little at every hitch
     d.RaceTime = run and now - my_go or 0; if g then d.RaceStartTime = g:GetServerWorldTimeSeconds() - d.RaceTime end; d.bRaceTimeValid = run and true or false; d:OnRep_RaceTime(); d:OnRep_RaceTimeValid()
@@ -288,12 +274,12 @@ local function distance(now) -- the game's bar with the kilometres: it waits for
     local box = bar.w.SectorsBox; for i = 1, math.min(#marks - 1, box:GetChildrenCount()) do local part = math.max(0, math.min(1, (s - marks[i]) / math.max(1, marks[i + 1] - marks[i]))); part = math.floor(part * 200) / 200; if bar.part[i] ~= part then bar.part[i] = part; box:GetChildAt(i - 1).RaceSectorProgressBar:SetPercent(part) end end
 end
 -- The start is held by the game's own lock of its starts: the wheels stand still, the engine may rev. The numbers are the game's own too.
-local locked, counting, counted = false, false, false -- counted: the game shows the numbers and GO itself in this race
+local locked, counted = false, false -- counted: the game shows the numbers and GO itself in this race
 local function lock(on)
     if on == locked then return end; locked = on; local c = pc.PlayerRaceControls; if not ok(c) then return end; if not on then c:ServerLockCar(false); return end
     local auto, clutch = true, false; pcall(function() local a = live("RaceParticipantDataComponent").DrivingAids; auto = a.Transmission == 1; clutch = not a.bAutomaticClutch end); c:ServerSetCarEngineStarted(true); c:ServerLockOnSemaphore(auto, clutch)
 end
-local function count_down(wait) if counting or not ok(live("WB_SemaphoreTimer_C")) then return end; counting = true; counted = true; pc.Timers:ServerStartTimer(FName("Semaphore"), wait) end
+local function count_down(wait) if counting or not ok(live("WB_SemaphoreTimer_C")) then return end; counting = true; counted = true; pcall(function() pc.PlayerRaceSectorsTracker.RaceStateData.Phase = 5 end); pc.Timers:ServerStartTimer(FName("Semaphore"), wait) end
 local function count_off() if counting then counting = false; pcall(function() pc.Timers:ServerStopTimer(FName("Semaphore")) end) end end
 local function to_grid(pawn)
     local s = math.max(500, line - LEAD - app.slot * GAP); local side = app.slot % 2 == 0 and -90 or 90; local x, y, z = point(s); local dx, dy, dz = ahead(s, 200); local n = math.sqrt(dx * dx + dy * dy)
@@ -335,11 +321,11 @@ local function passed(now) -- the finish only counts after the whole road, tenth
 end
 
 -- Back on the road: the game's own key for it, held down. The game only listens to it in a race it has started itself, so it is read here; on a wheel or pad it is the button you set there.
-local keys, keys_at, held, back_at = {}, -100, nil, 0
+local keys, keys_at, held, back_at = {}, -100, nil, 0; local let_go = {} -- the game may go on saying a key is down after the car was put back: a key only counts once it has been seen up since
 local function respawn(pawn, now)
     if now - keys_at > 3 or now < keys_at then keys_at = now; keys = {}; local s = live("AcrEnhancedInputSubsystem"); if s then local k = s:QueryKeysMappedToAction(pc.BC_RespawnRaceComponent.RespawnInputAction); for i = 1, #k do local x = k[i]; x = x.get and x:get() or x; keys[#keys + 1] = FName(x.KeyName:ToString()) end end end
-    local down = false; for _, k in ipairs(keys) do down = down or pc:IsInputKeyDown({ KeyName = k }) end
-    if not down or hold or now < back_at then held = nil; return end; held = held or now; if now - held < 1.2 then return end; held = nil; back_at = now + 2; N.back(now)
+    local down = false; for _, k in ipairs(keys) do local n = k:ToString(); if not pc:IsInputKeyDown({ KeyName = k }) then let_go[n] = true elseif let_go[n] then down = true end end
+    if not down or hold or now < back_at then held = nil; return end; held = held or now; if now - held < 1.2 then return end; held = nil; let_go = {}; back_at = now + 2; N.back(now)
     local s = math.max(300, math.min((#road - 2) * 300, me.safe or me.s)); local x, y, z, dx, dy, dz
     for i = 0, 6 do local at = math.max(300, s - i * 600); x, y, z = point(at); dx, dy, dz = ahead(at, 200); local free = true; for _, o in pairs(others) do if o.pos and (o.pos.X - x) ^ 2 + (o.pos.Y - y) ^ 2 < 600 ^ 2 then free = false end end; if free then break end end
     local q = KM:Conv_RotatorToQuaternion(KM:MakeRotFromYZ({ X = dx, Y = dy, Z = dz }, { X = 0, Y = 0, Z = 1 })); at_i = nil
@@ -382,14 +368,14 @@ end
 -- ------------------------------------------------------------------ every picture
 local HANDS = { dress = dress, away = away, hurt = scars.show }
 local world, frame, active, slow, car, last, last_tell = "", 0, false, 0, "", 0, 0
-local turns, pushed, bodies, in_menu = 0, nil, nil, false
+local turns, pushed, in_menu = 0, nil, false
 local cost, count = 0, 0
 local parked, pose -- pose: what the others were last told about my car. parked: since when the cars wait unseen: a restart takes the race away for a moment, and making all cars anew just then crashed the game
 local function leave(keep) pcall(N.stop); pcall(F.close); if not keep then F.reset() end; pcall(count_off); pcall(clock_back); pcall(function() if locked then lock(false) end end); locked = false; if active then active = false; log(string.format("off. It took %.2f ms per picture", cost / math.max(1, count) * 1000)); cost = 0; count = 0 end; if keep then parked = parked or last; for _, o in pairs(others) do pcall(away, o, true) end else parked = nil; for _, o in pairs(others) do pcall(away, o, true) end end; if hud then pcall(function() if ok(hud.w) then hud.w:RemoveFromParent() end end); hud = nil end; if keep then return end; hold = nil; race = nil; me = {}; at_i = nil; told = nil end
 local WATCH, turn, found = { "BC_RaceEventFreePractice_C", "FSM_PlayerDrivingClient_C", "PlayerStartSequenceManager", "PlayerRacePenaltyComponent" }, 0, {}; local missed = {} -- going through the game's objects takes time: one kind each time, in turn
 local function look(w, now) -- now and then: are we in a race of ours?
     local name = w:GetFName():ToString(); if name ~= world then world = name; others = {}; parked = nil; hud = nil; tape.clear(); road = {}; stage = ""; found = {}; leave(); in_menu = menu.world(name) end
-    local want = app and app.on and now - in_at < 3 and not name:find("^MainMenu") and K:IsStandalone(w); if want then turn = turn % #WATCH + 1; local k = WATCH[turn]; local o = live(k); if o or missed[k] then found[k] = o or false end; missed[k] = not o; want = found[WATCH[1]] and found[WATCH[2]] end; -- missing once can be chance, twice is true
+    local want = app and app.on and menu.ours() and now - in_at < 3 and not name:find("^MainMenu") and K:IsStandalone(w); if want then turn = turn % #WATCH + 1; local k = WATCH[turn]; local o = live(k); if o or missed[k] then found[k] = o or false end; missed[k] = not o; want = found[WATCH[1]] and found[WATCH[2]] end; -- missing once can be chance, twice is true
     if not want then if active then leave(app and app.on) elseif parked and not tape.playing(now) and (not (app and app.on) or now - parked > 40 and not G:IsGamePaused(pc) or now < parked) then leave() end; return end
     local pawn = pc.Pawn; local kind = ok(pawn) and pawn:GetClass():GetFullName():match("/Game/Data/Vehicles/([^%.]+)%.") or nil; if not kind then if active then leave(true) end; return end
     local dir, n = kind:match("^([^/]+)/BC_(.+)$"); car = dir and dir .. "/" .. n or ""
@@ -403,7 +389,7 @@ local function step()
     try("app", function() read_app(now) end); if now >= slow or now < slow - 1 then slow = now + (in_menu and 0.1 or 0.25); if not try("look", function() pc = U.GetPlayerController(); local w = U.GetWorld(); if ok(pc) and ok(w) then look(w, now) end end) then return end end
     if in_menu then try("menu", function() menu.step(frame) end) end
     if not ok(pc) then return end
-    if frame % 10 == 0 and not parked and not tape.playing(now) and not G:IsGamePaused(pc) then try("waiting cars", function() lift_all(now) end) end
+    if frame % 60 == 0 and not G:IsGamePaused(pc) then try("bodies", function() keep_up(now) end) end
     if not active or not app then wants = false; if now - last_tell > 0.1 or now < last_tell then last_tell = now; try("tell", function()
         if parked and G:IsGamePaused(pc) then parked = now end; if parked and pose and app and now >= parked and now - parked < 40 then tell(now, true, begin, race or 0, done, stage, car, pose[1], pose[2], pose[3]) else tell(now, false, begin, 0, -1, "", "", ZERO) end end) end; if tape.playing(now) then if parked then parked = now end; try("replay", function() tape.step(others, now, dt, pc, HANDS) end) end; return end -- in the pause menu, a replay and a restart, and until the game is back from it: the car stands there for the others, and the race is still ours
     local pawn = pc.Pawn; if not ok(pawn) then return end; local paused = G:IsGamePaused(pc); local l = sample(pawn, now, paused); if not me.s then return end
@@ -421,7 +407,8 @@ local function step()
                 here_now[c.id] = true; local o = others[c.id]; if o and o.car ~= c.car then spare = spare + 1; others["spare" .. spare] = o; others[c.id] = nil; o = nil end; if not o then o = left_over(c) or { car = c.car, motion = M.new(), wheels = {} }; o.id = c.id; others[c.id] = o end
                 o.name = c.name; o.slot = c.slot; o.state = c.state; M.push(o.motion, c.state, now); local p = M.at(o.motion, now); if p then o.heard = now; show(o, p, dt, l, now); if o.pivot and (o.damage ~= c.damage or o.scarred ~= o.actor) then o.damage = c.damage; o.scarred = o.actor; try("damage", function() scars.show(o, c.damage) end) end else here_now[c.id] = nil end end end
         for id, o in pairs(others) do if not here_now[id] then away(o, true) end end end
-        local since = now - (bodies or 0); local go = since < 0; if since > 0.12 then for _, o in pairs(others) do go = go or strayed(o, since, now, l) end end; if go then bodies = now; since = math.max(0, math.min(0.6, since)); for _, o in pairs(others) do follow(o, since, now, l) end end
+        if turns % 60 == 1 then solid = { pawn }; for _, o in pairs(others) do if ok(o.actor) then solid[#solid + 1] = o.actor end end end
+        if turns % 10 == 3 and not paused then try("my dust", function() dust.look(pawn, math.sqrt(me.n.vx ^ 2 + me.n.vy ^ 2), now) end) end
         if turns % 6 == 0 then local r = pc.PlayerCameraManager:GetCameraRotation(); local x, y = math.cos(math.rad(r.Yaw)), math.sin(math.rad(r.Yaw)); for _, o in pairs(others) do o.ahead = o.pos and (o.pos.X - l.X) * x + (o.pos.Y - l.Y) * y > 0 end end
         for _, o in pairs(others) do dress(o, now, turns, frame) end; if not paused then tape.record(others, now) end
     end)
