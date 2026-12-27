@@ -1,0 +1,80 @@
+-- After the finish: on to the marshal, as in any rally, stop there, and then the results of all players in the game's own leaderboard rows.
+-- The game's own page can't come by itself: it belongs to the game's own start, which our races skip, and it knows one player only. So its header and row
+-- widgets are made here and filled with our names, cars and times. Nothing is written into the game's results, so nothing of it can be saved or uploaded.
+local U = require("UEHelpers"); local finish = {}
+local FONT = "/Game/Data/UI/Fonts/Rajdhani-Medium_Font.Rajdhani-Medium_Font"; local BOARDS = "/Game/Data/UI/Widgets_Leaderboards/"
+local WHITE, GREY, GREEN, AMBER, RED, DARK = { 1, 1, 1 }, { 0.5, 0.5, 0.5 }, { 0.05, 0.7, 0.1 }, { 1, 0.4, 0.02 }, { 0.72, 0.01, 0.01 }, { 0.01, 0.01, 0.015 }
+local function ok(o) return o ~= nil and o:IsValid() end
+local function rgb(c, a) return { R = c[1], G = c[2], B = c[3], A = a or 1 } end
+
+-- ------------------------------------------------------------------ the marshal
+local stop, stood = nil, nil -- how far along the road the car has to stop, cm; since when it stands there
+function finish.stage(at, last, length) -- once per stage. at: how far along the road an object stands; last: the finish
+    stop = nil; for _, o in ipairs(FindAllOf("BC_EndSequenceTrigger_C") or {}) do if ok(o) and o:GetFullName():find("PersistentLevel") then local d = at(o); if d and d > last and (not stop or d < stop) then stop = d end end end
+    stop = stop or math.min(last + 15000, math.max(last + 2000, (length or last + 15000) - 3000)); return stop
+end
+function finish.reset() stood = nil; finish.home = false end -- a new race
+-- each picture: s cm along the road, speed cm/s, done >= 0 once over the finish. Returns whether the player stands at the marshal (it stays so), and the metres still to go
+function finish.step(done, s, speed, now)
+    if done < 0 or not stop then finish.home = false; stood = nil; return false end; if finish.home then return true end
+    if s > stop - 1500 and speed < 80 then stood = stood or now; if now < stood then stood = now end; if now - stood > 0.7 then finish.home = true; return true end else stood = nil end
+    return false, math.max(0, math.floor((stop - s) / 100 + 0.5))
+end
+
+-- ------------------------------------------------------------------ the page
+local CARS = { AlfaRomeoGiuliaGTAJunior1300 = "Alfa Romeo Giulia GTA 1300 Junior", AlpineA110 = "Alpine A110", AudiQuattroGr4 = "Audi Quattro Gr.4", CitroenXsaraWRC = "Citroën Xsara WRC", Fiat124Abarth = "Fiat 124 Abarth", Fiat131Abarth = "Fiat 131 Abarth",
+    HyundaiI20NRally2 = "Hyundai i20 N Rally2", LanciaDeltaHFIntegraleEvo = "Lancia Delta HF Integrale Evo", LanciaDeltaS4Evo2GroupS = "Lancia Delta S4 Evo 2", LanciaDeltaS4GroupB = "Lancia Delta S4", LanciaFulviaCoupeHF = "Lancia Fulvia Coupé HF", LanciaRally037Evo2 = "Lancia Rally 037 Evo 2",
+    LanciaStratosHF = "Lancia Stratos HF", MiniCooperS1275 = "Mini Cooper S 1275", Peugeot206WRC = "Peugeot 206 WRC", Peugeot208Rally4 = "Peugeot 208 Rally4", Peugeot306IIMaxi = "Peugeot 306 Maxi", SkodaFabiaRSRally2 = "Škoda Fabia RS Rally2", SubaruImprezaS3 = "Subaru Impreza S3", VWPoloGTIR5 = "VW Polo GTI R5" }
+local function car_name(id) local n = (id or ""):match("([^/]+)$") or ""; return CARS[n] or n:gsub("(%l)(%u)", "%1 %2"):gsub("_", " ") end
+local function clock(s) local ms = math.floor(s * 1000 + 0.5); return string.format("%02d:%02d.%03d", ms // 60000, ms // 1000 % 60, ms % 1000) end
+local function part(t, k) if not t[k] or t[k] <= 0 then return end; if k == 1 then return t[1] end; return t[k - 1] and t[k - 1] > 0 and t[k] - t[k - 1] or nil end
+local WIDE, LEFT, TOP, HIGH = 1740, -870, 230, 56 -- as wide as the game's own table
+local page
+local function make(class, outer) return StaticConstructObject(StaticFindObject("/Script/UMG." .. class), outer) end
+local function widget(pc, name) local p = BOARDS .. name .. "." .. name .. "_C"; local c = StaticFindObject(p); if not ok(c) then LoadAsset(p); c = StaticFindObject(p) end; if not ok(c) then error("no " .. name, 0) end; local w = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):Create(pc, c, pc); if not ok(w) then error("can't make " .. name, 0) end; return w end
+local function show_it(o, on) if ok(o) then o:SetVisibility(on and 3 or 1) end end
+local function build(pc)
+    local w = make("UserWidget", U.GetGameInstance()); w.WidgetTree = make("WidgetTree", w); local tree = w.WidgetTree; local root = make("CanvasPanel", tree); tree.RootWidget = root; local font = StaticFindObject(FONT)
+    local p = { w = w, rows = {}, parts = {}, was = {}, slots = {}, text = {} }
+    local function place(child, x, y, wide, high) local s = root:AddChildToCanvas(child); s:SetAnchors({ Minimum = { X = 0.5, Y = 0 }, Maximum = { X = 0.5, Y = 0 } }); s:SetPosition({ X = x, Y = y }); s:SetSize({ X = wide, Y = high }); return s end
+    local function box(x, y, wide, high, c, a) local b = make("Border", tree); b:SetBrushColor(rgb(c, a)); return place(b, x, y, wide, high) end
+    local function text(name, x, y, wide, size, c, just) local t = make("TextBlock", tree); if ok(font) then t.Font.FontObject = font end; t.Font.Size = size; t:SetJustification(just); t:SetColorAndOpacity({ SpecifiedColor = rgb(c), ColorUseRule = 0 }); p.text[name] = t; p.slots[name] = place(t, x, y, wide, size * 2) end
+    p.slots.back = box(LEFT - 40, TOP - 110, WIDE + 80, 200, DARK, 0.93); box(LEFT - 40, TOP - 110, WIDE + 80, 4, RED, 1)
+    text("title", LEFT, TOP - 96, 700, 30, WHITE, 0); text("stage", LEFT + WIDE - 900, TOP - 86, 900, 18, GREY, 2); text("under", LEFT, TOP, WIDE, 18, GREY, 0)
+    p.head = widget(pc, "WB_PostRaceOverallHeader"); place(p.head, LEFT, TOP - 40, WIDE, 40); p.head2 = widget(pc, "WB_PostRaceLeaderboarSectorsHeader"); p.slots.head2 = place(p.head2, LEFT, TOP, WIDE, 40)
+    for i = 1, 4 do p.rows[i] = widget(pc, "WB_PostRaceSingleEventOverallRow"); place(p.rows[i], LEFT, TOP + (i - 1) * HIGH, WIDE, HIGH - 4); p.parts[i] = widget(pc, "WB_PostRaceSingleEventSectorsRow"); p.slots["part" .. i] = place(p.parts[i], LEFT, TOP, WIDE, HIGH - 4) end
+    for _, r in ipairs(p.rows) do for _, k in ipairs({ "pilotFlag", "CoDriverHorizontalBox", "PenaltyIcon", "PositionImage", "Separator" }) do pcall(function() r[k]:SetVisibility(1) end) end end
+    for _, r in ipairs(p.parts) do for _, k in ipairs({ "pilotFlag", "CoDriverHorizontalBox", "Separator" }) do pcall(function() r[k]:SetVisibility(1) end) end end
+    for _, t in ipairs({ p.head, p.rows[1], p.rows[2], p.rows[3], p.rows[4] }) do for _, k in ipairs({ "CategoryTextBlock", "PenaltyTextBlock", "PositionImage" }) do pcall(function() show_it(t[k], false) end) end end -- nothing to say in these columns
+    for _, t in ipairs({ p.head2, p.parts[1], p.parts[2], p.parts[3], p.parts[4] }) do for k = 1, 6 do pcall(function() local o = t["Sector" .. k]; show_it(o, true); show_it(o:GetParent(), true) end) end end
+    for _, t in ipairs({ p.head, p.head2, p.rows[1], p.rows[2], p.rows[3], p.rows[4], p.parts[1], p.parts[2], p.parts[3], p.parts[4] }) do t:SetClipping(1) end -- the game's coloured bars are longer than its table
+    w:AddToViewport(5); w:SetVisibility(3); return p
+end
+local function put(id, o, s, c) local k = s .. (c and table.concat(c, ",") or ""); if page.was[id] == k then return end; page.was[id] = k; if ok(o) then o:SetText(FText(s)); if c then o:SetColorAndOpacity({ SpecifiedColor = rgb(c), ColorUseRule = 0 }) end end end
+local function seen(id, o, on) if page.was["v" .. id] ~= on then page.was["v" .. id] = on; o:SetVisibility(on and 3 or 1) end end
+-- the game's boxes at the top left (best time, lap, class) would show through: they are away while the page is there
+local info, info_was
+local function game_info(on)
+    if on then if info and ok(info) and info_was then info:SetVisibility(info_was) end; info = nil; info_was = nil; return end; if info and ok(info) then return end
+    for _, o in ipairs(FindAllOf("WB_RaceInfo_C") or {}) do if ok(o) and o:GetFullName():find("Transient") then info = o; info_was = o:GetVisibility(); o:SetVisibility(1); return end end
+end
+local function stage_name(id) -- as the game writes it, else the words of its short name
+    local n = ""; pcall(function() n = info.TrackNameTextBlock:GetText():ToString() end); if #n > 1 then return n end; return ((id or ""):gsub("(%l)(%u)", "%1 %2"):gsub("(%a)(%d)", "%1 %2"):gsub("(%d)(%u%l)", "%1 %2"))
+end
+-- rows, best first: { name, car, fin = ms or -1, splits, me, s = nil if not here any more }. sectors: how many the stage has
+function finish.show(pc, rows, sectors, stage, under)
+    if page and not ok(page.w) then page = nil end; if not page then page = build(pc) end; if page.hidden then page.hidden = nil; page.w:SetVisibility(3) end; if not page.open then page.open = true; game_info(false); page.stage = stage_name(stage) end
+    if page.count ~= #rows then page.count = #rows; local y = TOP + #rows * HIGH + 66; page.slots.head2:SetPosition({ X = LEFT, Y = y - 40 }); for i = 1, 4 do page.slots["part" .. i]:SetPosition({ X = LEFT, Y = y + (i - 1) * HIGH }) end; y = y + #rows * HIGH + 14; page.slots.under:SetPosition({ X = LEFT, Y = y }); page.slots.back:SetSize({ X = WIDE + 80, Y = y + 50 - (TOP - 110) }) end
+    put("title", page.text.title, "RESULTS"); put("stage", page.text.stage, page.stage); put("under", page.text.under, under or "")
+    local best = {}; for k = 1, sectors do for _, r in ipairs(rows) do local t = part(r.splits, k); if t and (not best[k] or t < best[k]) then best[k] = t end end end
+    for i = 1, 4 do local r, a, b = rows[i], page.rows[i], page.parts[i]; seen("a" .. i, a, r ~= nil); seen("b" .. i, b, r ~= nil); if r then
+            local c = r.me and AMBER or WHITE; local time = r.fin >= 0 and clock(r.fin / 1000) or r.s and "driving" or "not here"; local tc = r.fin >= 0 and WHITE or GREY; local place = r.fin >= 0 and tostring(i) or "-"
+            put("p" .. i, a.PositionTextBlock, place, c); put("q" .. i, a.OverallPositionTextBlock, ""); put("n" .. i, a.DriverNameTextBlock, r.name, c); put("c" .. i, a.CarModelTextBlock, car_name(r.car));
+            put("t" .. i, a.TimeTextBlock, time, tc); put("d" .. i, a.TimeDifferenceTextBlock, i > 1 and r.fin >= 0 and rows[1].fin >= 0 and string.format("+%.3f", (r.fin - rows[1].fin) / 1000) or "", GREY)
+            put("P" .. i, b.PositionTextBlock, place, c); put("Q" .. i, b.OverallPositionTextBlock, ""); put("N" .. i, b.DriverNameTextBlock, r.name, c); put("T" .. i, b.OverallTimeTextBlock, time, tc)
+            for k = 1, 6 do local t = k <= sectors and part(r.splits, k); put("s" .. i .. k, b["Sector" .. k], t and clock(t) or k <= sectors and "-" or "", t and t == best[k] and GREEN or t and WHITE or GREY) end end end
+    for k = 1, 6 do put("h" .. k, page.head2["Sector" .. k], k <= sectors and "Sector " .. k or "") end
+end
+function finish.hide() if page and not page.hidden then page.hidden = true; page.open = nil; pcall(game_info, true); if ok(page.w) then page.w:SetVisibility(1) end end end
+function finish.close() local p = page; page = nil; pcall(game_info, true); if p and ok(p.w) then p.w:RemoveFromParent() end end -- leaving the stage
+return finish

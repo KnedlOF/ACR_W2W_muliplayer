@@ -32,8 +32,9 @@ namespace W2W
             var s = new State(); s.Seq = r.ReadUInt32(); s.T = r.ReadDouble(); var f = new float[Count]; for (int i = 0; i < Count; i++) f[i] = r.ReadSingle(); s.Flags = r.ReadByte(); s.Set(f); return s;
         }
         public void Set(float[] f) { X = f[0]; Y = f[1]; Z = f[2]; Pitch = f[3]; Yaw = f[4]; Roll = f[5]; Vx = f[6]; Vy = f[7]; Vz = f[8]; Ax = f[9]; Ay = f[10]; YawRate = f[11]; Steer = f[12]; S = f[13]; Rpm = f[14]; Gas = f[15]; Brake = f[16]; Lamps = f[17]; }
+        static bool Bad(float f) { return float.IsNaN(f) || Math.Abs(f) > 1e7f; }
         /// <summary>Numbers from another PC go straight into the game, so nonsense is dropped here.</summary>
-        public bool Sane() { if (double.IsNaN(T) || double.IsInfinity(T)) return false; foreach (var f in Floats()) if (float.IsNaN(f) || Math.Abs(f) > 1e7f) return false; return Math.Abs(Vx) < 15000 && Math.Abs(Vy) < 15000 && Math.Abs(Vz) < 15000; }
+        public bool Sane() { if (Bad(Ax)) Ax = 0; if (Bad(Ay)) Ay = 0; if (Bad(YawRate)) YawRate = 0; if (Bad(Steer)) Steer = 0; if (Bad(S)) S = 0; if (Bad(Rpm)) Rpm = 0; if (Bad(Gas)) Gas = 0; if (Bad(Brake)) Brake = 0; if (Bad(Lamps)) Lamps = 0; /* a car isn't hidden because of its rev counter */ if (double.IsNaN(T) || double.IsInfinity(T)) return false; foreach (var f in Floats()) if (float.IsNaN(f) || Math.Abs(f) > 1e7f) return false; return Math.Abs(Vx) < 15000 && Math.Abs(Vy) < 15000 && Math.Abs(Vz) < 15000; }
     }
 
     public enum Phase : byte { Lobby = 0, Countdown = 1, Racing = 2, Results = 3 }
@@ -41,22 +42,24 @@ namespace W2W
     public class Player
     {
         public byte Id, Slot; public string Name = "", Car = "", Stage = ""; public bool OnStage, Bot; public float Ping; public double Finish = -1; /* ms */ public float[] Splits = NoSplits(); // seconds from this car's GO to the end of each sector, -1: not there yet
+        public byte[] Damage = new byte[Hurt]; /* only the game knows what it means; all zero: whole */ public bool Home; // drove on to the marshal after the finish and stopped there
+        public const int Hurt = 32; public static byte[] ReadDamage(BinaryReader r) { var b = r.ReadBytes(Hurt); if (b.Length < Hurt) throw new EndOfStreamException(); return b; }
         public const int Sectors = 6; public static float[] NoSplits() { return Enumerable.Repeat(-1f, Sectors).ToArray(); }
         public static float[] ReadSplits(BinaryReader r) { var s = new float[Sectors]; for (int i = 0; i < Sectors; i++) { var f = r.ReadSingle(); s[i] = f > 0 && f < 1e5f ? f : -1; } return s; }
-        public void Write(BinaryWriter w) { w.Write(Id); w.Write(Slot); w.Write(Name); w.Write(Car); w.Write(Stage); w.Write(OnStage); w.Write(Bot); w.Write(Ping); w.Write(Finish); foreach (var f in Splits) w.Write(f); }
+        public void Write(BinaryWriter w) { w.Write(Id); w.Write(Slot); w.Write(Name); w.Write(Car); w.Write(Stage); w.Write(OnStage); w.Write(Bot); w.Write(Ping); w.Write(Finish); foreach (var f in Splits) w.Write(f); w.Write(Damage); w.Write(Home); }
         public static Player Read(BinaryReader r)
         {
-            var p = new Player(); p.Id = r.ReadByte(); p.Slot = r.ReadByte(); p.Name = Text.Name(r.ReadString()); p.Car = Text.Id(r.ReadString()); p.Stage = Text.Id(r.ReadString()); p.OnStage = r.ReadBoolean(); p.Bot = r.ReadBoolean(); p.Ping = r.ReadSingle(); p.Finish = r.ReadDouble(); p.Splits = ReadSplits(r); return p;
+            var p = new Player(); p.Id = r.ReadByte(); p.Slot = r.ReadByte(); p.Name = Text.Name(r.ReadString()); p.Car = Text.Id(r.ReadString()); p.Stage = Text.Id(r.ReadString()); p.OnStage = r.ReadBoolean(); p.Bot = r.ReadBoolean(); p.Ping = r.ReadSingle(); p.Finish = r.ReadDouble(); p.Splits = ReadSplits(r); p.Damage = ReadDamage(r); p.Home = r.ReadBoolean(); return p;
         }
     }
 
     public class Lobby
     {
-        public Phase Phase; public uint Race; public double Go; public float Gap; public string Stage = ""; /* what the host has picked in the menu: place/stage */ public List<Player> Players = new List<Player>();
-        public void Write(BinaryWriter w) { w.Write((byte)Phase); w.Write(Race); w.Write(Go); w.Write(Gap); w.Write(Stage); w.Write((byte)Players.Count); foreach (var p in Players) p.Write(w); }
+        public uint Seq; /* a late packet must not bring back how things were */ public Phase Phase; public uint Race; public double Go; public float Gap; public string Stage = ""; /* what the host has picked in the menu: place/stage */ public List<Player> Players = new List<Player>();
+        public void Write(BinaryWriter w) { w.Write(Seq); w.Write((byte)Phase); w.Write(Race); w.Write(Go); w.Write(Gap); w.Write(Stage); w.Write((byte)Players.Count); foreach (var p in Players) p.Write(w); }
         public static Lobby Read(BinaryReader r)
         {
-            var l = new Lobby(); l.Phase = (Phase)r.ReadByte(); l.Race = r.ReadUInt32(); l.Go = r.ReadDouble(); l.Gap = r.ReadSingle(); l.Stage = Text.Id(r.ReadString()); int n = Math.Min((int)r.ReadByte(), Wire.Most); for (int i = 0; i < n; i++) l.Players.Add(Player.Read(r)); return l;
+            var l = new Lobby(); l.Seq = r.ReadUInt32(); l.Phase = (Phase)r.ReadByte(); l.Race = r.ReadUInt32(); l.Go = r.ReadDouble(); l.Gap = r.ReadSingle(); l.Stage = Text.Id(r.ReadString()); int n = Math.Min((int)r.ReadByte(), Wire.Most); for (int i = 0; i < n; i++) l.Players.Add(Player.Read(r)); return l;
         }
         public Player Of(int id) { return Players.FirstOrDefault(p => p.Id == id); }
     }
@@ -70,7 +73,7 @@ namespace W2W
 
     public static class Wire
     {
-        public const int Most = 4, Port = 27960; public const byte Version = 4;
+        public const int Most = 4, Port = 27960; public const byte Version = 5;
         public enum Kind : byte { Join = 1, Welcome, Refuse, Ping, Pong, State, Lobby, Info, Leave, Begin }
         public static byte[] Pack(Kind k, Action<BinaryWriter> body) { var m = new MemoryStream(); var w = new BinaryWriter(m, Encoding.UTF8); w.Write((byte)'W'); w.Write((byte)'2'); w.Write(Version); w.Write((byte)k); if (body != null) body(w); w.Flush(); return m.ToArray(); }
         /// <summary>null when it isn't ours. A different version is still opened, so the host can say so.</summary>
@@ -81,8 +84,11 @@ namespace W2W
         public static Socket Socket(int port, bool any)
         {
             var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp); s.IOControl(unchecked((int)0x9800000C), new byte[] { 0, 0, 0, 0 }, null); // someone leaving must not break the socket
-            s.Bind(new IPEndPoint(any ? IPAddress.Any : IPAddress.Any, port)); s.ReceiveTimeout = 50; return s;
+            s.Bind(new IPEndPoint(any ? IPAddress.Any : IPAddress.Any, port)); return s;
         }
+        /// <summary>The next packet, or 0 when there was none for so long. It asks first: a receive that times out makes an exception every time, twenty a second, and now and then .NET itself broke while
+        /// it made one. That ended the thread, and the player was there for the others no more, or saw nobody, for the rest of the evening.</summary>
+        public static int Next(Socket s, byte[] b, ref EndPoint from, int ms) { return s.Poll(ms * 1000, SelectMode.SelectRead) ? s.ReceiveFrom(b, ref from) : 0; }
         public static uint Random() { var b = new byte[4]; using (var r = RandomNumberGenerator.Create()) r.GetBytes(b); return BitConverter.ToUInt32(b, 0) | 1; }
         public static string Code() { const string a = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; var b = new byte[5]; using (var r = RandomNumberGenerator.Create()) r.GetBytes(b); return new string(b.Select(x => a[x % a.Length]).ToArray()); }
     }
@@ -90,26 +96,28 @@ namespace W2W
     /// <summary>The host. Passes every car on to the others at once and runs the race.</summary>
     public class Server : IDisposable
     {
-        class Seat { public Player P; public EndPoint At; public uint Token, Nonce, Seq; public double Seen; }
-        readonly Socket _s; readonly Thread _t; volatile bool _stop; readonly object _lock = new object(); readonly List<Seat> _seats = new List<Seat>(); readonly Lobby _l = new Lobby(); double _next, _together = -1, _ended = -1;
+        class Seat { public Player P; public EndPoint At; public string Asked; public uint Token, Nonce, Seq, InfoSeq; public double Seen, Pinged = -1, In = -1, Off, OffSince = -1; public bool Spoke; }
+        public const double Silent = 8000, Kept = 30000; // ms without a word: from then on nobody waits for this player; and from then on the seat is free. A game that loads or a line that breaks comes back to its own seat
+        public double Patience = 120000; /* so long after the last car is in the results come, wherever the cars are */ uint _states;
+        readonly Socket _s; readonly Thread _t; volatile bool _stop; readonly object _lock = new object(); readonly List<Seat> _seats = new List<Seat>(); readonly Lobby _l = new Lobby(); double _next, _together = -1;
         public readonly string Code; public float Gap; public int Order; /* the grid: 0 last race's result, 1 by lot, 2 as the host puts them */ readonly Random _lot = new Random(); public bool Auto = true; public double Lead = 12000; public readonly int Port;
         public Server(int port, string code)
         {
             Code = code; _s = Wire.Socket(port, true); Port = ((IPEndPoint)_s.LocalEndPoint).Port; _t = Safe.Thread(Run);
         }
-        void Send(byte[] b, EndPoint to) { try { _s.SendTo(b, to); } catch (SocketException) { } }
+        void Send(byte[] b, EndPoint to) { try { _s.SendTo(b, to); } catch (Exception) { } } // whatever is wrong with one address, the others go on
         void Run()
         {
             var b = new byte[2048];
             while (!_stop)
             {
                 EndPoint from = new IPEndPoint(IPAddress.Any, 0); int n = 0;
-                try { n = _s.ReceiveFrom(b, ref from); } catch (SocketException) { n = 0; } catch (ObjectDisposedException) { return; }
-                lock (_lock)
+                try { n = Wire.Next(_s, b, ref from, 50); } catch (Exception) { if (_stop) return; n = 0; Thread.Sleep(1); }
+                try { lock (_lock)
                 {
-                    if (n > 0 && !Mirror(b, n)) try { Take(b, n, from); } catch (EndOfStreamException) { } catch (IOException) { } catch (FormatException) { } catch (ArgumentException) { } // a broken packet: forget it
+                    if (n > 0 && !Mirror(b, n)) try { Take(b, n, from); } catch (Exception) { } // a broken packet: forget it
                     if (Clock.Ms >= _next) { _next = Clock.Ms + 100; Step(); }
-                }
+                } } catch (Exception e) { Trace.WriteLine("ACR W2W: " + e); } // this thread must live as long as the race
             }
         }
         // ---- the address the internet sees: a public STUN server says it. Only asked when the host wants it.
@@ -144,32 +152,46 @@ namespace W2W
                 if (v != Wire.Version) { Refuse(from, "Not the same version of ACR W2W. Everybody needs the same one."); return; }
                 var nonce = r.ReadUInt32(); var code = r.ReadString(); var name = Text.Name(r.ReadString()); var bot = r.ReadBoolean();
                 if (!string.Equals(code.Trim(), Code, StringComparison.OrdinalIgnoreCase)) { Refuse(from, "Wrong code. Ask the host for the code on their screen."); return; }
-                var seat = _seats.FirstOrDefault(x => x.At.Equals(from) && x.Nonce == nonce);
+                var seat = _seats.FirstOrDefault(x => x.Nonce == nonce); if (seat != null) seat.At = from; // the same player, perhaps through another door of their router
+                if (seat == null) // the same player again after a crash: the old seat, with its number, grid place and times
+                {
+                    seat = _seats.FirstOrDefault(x => x.Asked == name && x.P.Bot == bot && Clock.Ms - x.Seen > 1500 && ((IPEndPoint)x.At).Address.Equals(((IPEndPoint)from).Address));
+                    if (seat != null) { seat.At = from; seat.Nonce = nonce; seat.Token = Wire.Random(); seat.Seq = seat.InfoSeq = 0; seat.Pinged = -1; seat.Off = 0; seat.OffSince = -1; }
+                }
                 if (seat == null)
                 {
+                    if (_seats.Count >= Wire.Most) { var gone = _seats.Where(x => Clock.Ms - x.Seen > Silent).OrderBy(x => x.Seen).FirstOrDefault(); if (gone != null) _seats.Remove(gone); }
                     if (_seats.Count >= Wire.Most) { Refuse(from, "The race is full: " + Wire.Most + " cars at most."); return; }
                     byte id = 0; while (_seats.Any(x => x.P.Id == id)) id++; var free = name; for (int i = 2; _seats.Any(x => x.P.Name == free); i++) free = Text.Name(name.Length > 18 ? name.Substring(0, 18) : name) + " " + i;
-                    seat = new Seat { At = from, Nonce = nonce, Token = Wire.Random(), P = new Player { Id = id, Name = free, Bot = bot, Slot = Free() } }; _seats.Add(seat);
+                    seat = new Seat { At = from, Asked = name, Nonce = nonce, Token = Wire.Random(), P = new Player { Id = id, Name = free, Bot = bot, Slot = Free() } }; _seats.Add(seat);
                 }
                 seat.Seen = Clock.Ms; Send(Wire.Pack(Wire.Kind.Welcome, w => { w.Write(nonce); w.Write(seat.P.Id); w.Write(seat.Token); }), from); return;
             }
-            if (v != Wire.Version) return; var token = r.ReadUInt32(); var me = _seats.FirstOrDefault(x => x.Token == token && x.At.Equals(from)); if (me == null) return; me.Seen = Clock.Ms;
+            if (v != Wire.Version) return; var token = r.ReadUInt32(); var me = _seats.FirstOrDefault(x => x.Token == token); if (me == null) return; me.Seen = Clock.Ms; me.Spoke = true;
             switch (k)
             {
-                case Wire.Kind.Ping: { var t = r.ReadDouble(); var ping = r.ReadSingle(); me.P.Ping = ping >= 0 && ping < 10000 ? ping : 0; Send(Wire.Pack(Wire.Kind.Pong, w => { w.Write(t); w.Write(Clock.Ms); }), from); break; }
+                case Wire.Kind.Ping: { var t = r.ReadDouble(); var ping = r.ReadSingle(); if (t > me.Pinged) { me.Pinged = t; me.At = from; } /* a router may give a player a new port in the middle of a race */ me.P.Ping = ping >= 0 && ping < 10000 ? ping : 0; Send(Wire.Pack(Wire.Kind.Pong, w => { w.Write(t); w.Write(Clock.Ms); }), from); break; }
                 case Wire.Kind.State:
                     {
-                        var s = State.Read(r); if (!s.Sane() || (me.Seq != 0 && (int)(s.Seq - me.Seq) <= 0)) return; me.Seq = s.Seq;
+                        var s = State.Read(r); if (!s.Sane() || (me.Seq != 0 && (int)(s.Seq - me.Seq) <= 0)) return; me.Seq = s.Seq; s.T = Timed(me, s.T); s.Seq = ++_states; // counted here: whoever gets this player's number next goes on from there
                         var o = Wire.Pack(Wire.Kind.State, w => { w.Write(me.P.Id); s.Write(w); }); foreach (var x in _seats) if (x != me) Send(o, x.At); break;
                     }
                 case Wire.Kind.Info:
                     {
-                        me.P.Car = Text.Id(r.ReadString()); me.P.Stage = Text.Id(r.ReadString()); me.P.OnStage = r.ReadBoolean(); var race = r.ReadUInt32(); var fin = r.ReadDouble(); var splits = Player.ReadSplits(r);
-                        if (race == _l.Race && _l.Phase != Phase.Lobby && me.P.Finish < 0 && fin > 0 && fin < 1e8 && Clock.Ms > _l.Go) me.P.Finish = fin; if (race == _l.Race && (_l.Phase == Phase.Racing || _l.Phase == Phase.Results)) me.P.Splits = splits; break;
+                        var seq = r.ReadUInt32(); var car = Text.Id(r.ReadString()); var stage = Text.Id(r.ReadString()); var on = r.ReadBoolean(); var race = r.ReadUInt32(); var fin = r.ReadDouble(); var splits = Player.ReadSplits(r); var hurt = Player.ReadDamage(r); var home = r.ReadBoolean();
+                        if (me.InfoSeq != 0 && (int)(seq - me.InfoSeq) <= 0) return; me.InfoSeq = seq; me.P.Car = car; me.P.Stage = stage; me.P.OnStage = on; me.P.Damage = hurt;
+                        if (race == _l.Race && _l.Phase != Phase.Lobby && me.P.Finish < 0 && fin > 0 && fin < 1e8 && Clock.Ms > _l.Go) { me.P.Finish = fin; me.In = Clock.Ms; } if (race == _l.Race && (_l.Phase == Phase.Racing || _l.Phase == Phase.Results)) { me.P.Splits = splits; if (home && me.P.Finish > 0) me.P.Home = true; } break;
                     }
                 case Wire.Kind.Begin: if (me.P.Id == 0) { var x = r.ReadUInt32(); if (x == _l.Race) Begin(); } break;
                 case Wire.Kind.Leave: _seats.Remove(me); break;
             }
+        }
+        /// <summary>A car whose time is seconds off is never drawn by the others. If one stays off, its clock is wrong and not the line: then it is put right by a fixed amount, so that it still moves evenly.</summary>
+        static double Timed(Seat x, double t)
+        {
+            var now = Clock.Ms; var late = now - t - x.Off; if (late > -500 && late < 1500) x.OffSince = -1;
+            else if (x.OffSince < 0) x.OffSince = now; else if (now - x.OffSince > 1000) { x.Off = now - t - x.P.Ping / 2; if (Math.Abs(x.Off) < 1000) x.Off = 0; x.OffSince = -1; }
+            return t + x.Off;
         }
         byte Free() { byte s = 0; while (_seats.Any(x => x.P.Slot == s)) s++; return s; }
         bool Settled { get { return _l.Phase == Phase.Lobby || _l.Phase == Phase.Results; } }
@@ -179,11 +201,12 @@ namespace W2W
             lock (_lock) { if (!Settled) return; var q = _seats.OrderBy(x => x.P.Slot).ToList(); var i = q.FindIndex(x => x.P.Id == id); if (i < 0) return; var s = q[i]; q.RemoveAt(i); q.Insert(i == 0 ? q.Count : i - 1, s); for (byte k = 0; k < q.Count; k++) q[k].P.Slot = k; Tell(); }
         }
         public void Pick(string stage) { lock (_lock) _l.Stage = Text.Id(stage); }
+        static void Fresh(Player p) { p.Finish = -1; p.Splits = Player.NoSplits(); p.Home = false; }
         /// <summary>Everybody to the grid. The order: last race's finishers first, in their order; at first by who joined. Or by lot, or as the host wants it.</summary>
         void Begin()
         {
-            byte i = 0; var order = Order; foreach (var x in _seats.OrderBy(x => order == 1 ? _lot.NextDouble() : order == 2 || x.P.Finish < 0 ? (order == 2 ? 0 : double.MaxValue) : x.P.Finish).ThenBy(x => x.P.Slot).ToList()) { x.P.Slot = i++; x.P.Finish = -1; x.P.Splits = Player.NoSplits(); }
-            _l.Race++; _l.Gap = Gap; _l.Go = Clock.Ms + Lead; _l.Phase = Phase.Countdown; _ended = -1; Tell();
+            byte i = 0; var order = Order; foreach (var x in _seats.OrderBy(x => order == 1 ? _lot.NextDouble() : order == 2 || x.P.Finish < 0 ? (order == 2 ? 0 : double.MaxValue) : x.P.Finish).ThenBy(x => x.P.Slot).ToList()) { x.P.Slot = i++; Fresh(x.P); }
+            _l.Race++; _l.Gap = Gap; _l.Go = Clock.Ms + Lead; _l.Phase = Phase.Countdown; Tell();
         }
         public void Start() { lock (_lock) if (_seats.Count > 0) Begin(); }
         public void BackToLobby() { lock (_lock) { _l.Phase = Phase.Lobby; _together = -1; } }
@@ -196,15 +219,17 @@ namespace W2W
         }
         void Step()
         {
-            var now = Clock.Ms; _seats.RemoveAll(x => now - x.Seen > 8000);
+            var now = Clock.Ms; _seats.RemoveAll(x => now - x.Seen > (x.Spoke ? Kept : 3000)); foreach (var x in _seats) if (now - x.Seen > Silent) x.P.OnStage = false; var here = _seats.Where(x => now - x.Seen <= Silent).ToList();
             if (_l.Phase == Phase.Countdown && now >= _l.Go) _l.Phase = Phase.Racing;
-            if (_l.Phase == Phase.Racing && _seats.Count > 0 && _seats.All(x => x.P.Finish > 0)) { if (_ended < 0) _ended = now; _l.Phase = Phase.Results; }
-            if (_l.Phase != Phase.Lobby && _seats.All(x => !x.P.OnStage)) { _l.Phase = Phase.Lobby; _together = -1; foreach (var x in _seats) { x.P.Finish = -1; x.P.Splits = Player.NoSplits(); } } // all went back to the menu
+            if (_l.Phase == Phase.Racing && here.Count > 0 && here.All(x => x.P.Finish > 0) && (here.All(x => x.P.Home || !x.P.OnStage) || now - here.Max(x => x.In) > Patience)) _l.Phase = Phase.Results; // all are in, and at the marshal or back in the menu
+            if (_l.Phase != Phase.Lobby && _seats.All(x => !x.P.OnStage)) { _l.Phase = Phase.Lobby; _together = -1; foreach (var x in _seats) Fresh(x.P); } // all went back to the menu
             if (_l.Phase == Phase.Lobby && Auto && _seats.Count > 1 && WaitingFor() == "") { if (_together < 0) _together = now; else if (now - _together > 3000) Begin(); } else if (_l.Phase == Phase.Lobby) _together = -1;
             Tell();
         }
-        void Tell() { _l.Players = _seats.Select(x => x.P).ToList(); var o = Wire.Pack(Wire.Kind.Lobby, _l.Write); foreach (var x in _seats) Send(o, x.At); }
-        public void Dispose() { _stop = true; _s.Close(); _t.Join(500); }
+        void Tell() { _l.Seq++; _l.Players = _seats.Select(x => x.P).ToList(); var o = Wire.Pack(Wire.Kind.Lobby, _l.Write); foreach (var x in _seats) Send(o, x.At); }
+        /// <summary>The host closes the race: the others needn't wait for it to come back.</summary>
+        public void Goodbye() { if (_stop) return; lock (_lock) for (int i = 0; i < 2; i++) foreach (var x in _seats) Send(Wire.Pack(Wire.Kind.Leave, w => w.Write(x.Nonce)), x.At); }
+        public void Dispose() { Goodbye(); _stop = true; _s.Close(); _t.Join(500); }
     }
 
     /// <summary>A bad line, for trying things out: delay with jitter, and lost packets.</summary>
@@ -213,16 +238,19 @@ namespace W2W
     public class Client : IDisposable
     {
         readonly Socket _s; readonly EndPoint _host; readonly Thread _t; volatile bool _stop; readonly object _lock = new object(); readonly string _code, _name; readonly uint _nonce = Wire.Random(); readonly bool _bot;
-        uint _token, _seq; double _nextJoin, _nextPing, _nextInfo, _heard, _began = Clock.Ms; readonly Queue<double[]> _pings = new Queue<double[]>(); double _off; bool _synced;
-        readonly Line _line; readonly Random _rnd = new Random(); readonly List<KeyValuePair<double, byte[]>> _out = new List<KeyValuePair<double, byte[]>>(), _in = new List<KeyValuePair<double, byte[]>>();
+        uint _token, _seq; double _nextJoin, _nextPing, _nextInfo, _heard, _began = Clock.Ms; readonly Queue<double[]> _pings = new Queue<double[]>(); double _off, _aim, _slid; bool _synced; uint _infos;
+        readonly Line _line; readonly Random _rnd = new Random(), _rnd2 = new Random(Environment.TickCount ^ 0x5A5A); /* one for each direction: two threads on one break it, and then nothing gets through */ readonly List<KeyValuePair<double, byte[]>> _out = new List<KeyValuePair<double, byte[]>>(), _in = new List<KeyValuePair<double, byte[]>>();
         public volatile string Error = ""; public int Id = -1; public float Ping; public Lobby Lobby = new Lobby(); readonly Dictionary<int, State> _cars = new Dictionary<int, State>();
-        string _car = "", _stage = ""; bool _on; uint _race; double _finish = -1; float[] _splits = Player.NoSplits();
+        string _car = "", _stage = ""; bool _on; uint _race; double _finish = -1; float[] _splits = Player.NoSplits(); byte[] _hurt = new byte[Player.Hurt]; bool _home;
+        /// <summary>Nothing heard for seconds. It keeps knocking and gets its own seat back.</summary>
+        public bool Lost { get { return _token != 0 && Clock.Ms - _heard > 3000; } }
+        void Knock() { Send(Wire.Pack(Wire.Kind.Join, w => { w.Write(_nonce); w.Write(_code); w.Write(_name); w.Write(_bot); })); }
         public bool Connected { get { return _token != 0 && Error == ""; } }
         public Client(IPEndPoint host, string code, string name, bool bot = false, Line line = null)
         {
-            _host = host; _code = code; _name = name; _bot = bot; _line = line; _s = Wire.Socket(0, false); if (line != null) _s.ReceiveTimeout = 1; _t = Safe.Thread(Run);
+            _host = host; _code = code; _name = name; _bot = bot; _line = line; _s = Wire.Socket(0, false); _t = Safe.Thread(Run);
         }
-        void Raw(byte[] b) { try { _s.SendTo(b, _host); } catch (SocketException) { } catch (ObjectDisposedException) { } }
+        void Raw(byte[] b) { try { _s.SendTo(b, _host); } catch (Exception) { } }
         void Send(byte[] b) { if (_line == null) { Raw(b); return; } lock (_out) if (_rnd.NextDouble() >= _line.Loss) _out.Add(new KeyValuePair<double, byte[]>(Clock.Ms + _line.Delay + _rnd.NextDouble() * _line.Jitter, b)); }
         static List<byte[]> Due(List<KeyValuePair<double, byte[]>> q) { lock (q) { var now = Clock.Ms; var d = q.Where(x => x.Key <= now).OrderBy(x => x.Key).Select(x => x.Value).ToList(); q.RemoveAll(x => x.Key <= now); return d; } }
         void Run()
@@ -230,19 +258,24 @@ namespace W2W
             var b = new byte[2048];
             while (!_stop)
             {
-                EndPoint from = new IPEndPoint(IPAddress.Any, 0); int n = 0; try { n = _s.ReceiveFrom(b, ref from); } catch (SocketException) { n = 0; } catch (ObjectDisposedException) { return; }
-                if (n > 0 && from.Equals(_host)) { var c = new byte[n]; Array.Copy(b, c, n); if (_line == null) Take(c); else lock (_in) if (_rnd.NextDouble() >= _line.Loss) _in.Add(new KeyValuePair<double, byte[]>(Clock.Ms + _line.Delay + _rnd.NextDouble() * _line.Jitter, c)); }
-                if (_line != null) { foreach (var x in Due(_in)) Take(x); foreach (var x in Due(_out)) Raw(x); }
-                Step();
+                EndPoint from = new IPEndPoint(IPAddress.Any, 0); int n = 0; try { n = Wire.Next(_s, b, ref from, _line == null ? 50 : 1); } catch (Exception) { if (_stop) return; n = 0; Thread.Sleep(1); }
+                try
+                {
+                    if (n > 0 && from.Equals(_host)) { var c = new byte[n]; Array.Copy(b, c, n); if (_line == null) Take(c); else lock (_in) if (_rnd2.NextDouble() >= _line.Loss) _in.Add(new KeyValuePair<double, byte[]>(Clock.Ms + _line.Delay + _rnd2.NextDouble() * _line.Jitter, c)); }
+                    if (_line != null) { foreach (var x in Due(_in)) Take(x); foreach (var x in Due(_out)) Raw(x); }
+                    Step();
+                }
+                catch (Exception e) { Trace.WriteLine("ACR W2W: " + e); }
             }
         }
         void Step()
         {
             if (Error != "") return; var now = Clock.Ms;
-            if (_token == 0) { if (now - _began > 12000) { Error = "No answer from the host. Is the address right, and is the port open?"; return; } if (now >= _nextJoin) { _nextJoin = now + 400; Send(Wire.Pack(Wire.Kind.Join, w => { w.Write(_nonce); w.Write(_code); w.Write(_name); w.Write(_bot); })); } return; }
-            if (now - _heard > 8000) { Error = "The connection to the host was lost."; return; }
+            if (_token == 0) { if (now - _began > 12000) { Error = "No answer from the host. Is the address right, and is the port open?"; return; } if (now >= _nextJoin) { _nextJoin = now + 400; Knock(); } return; }
+            if (now - _heard > 2000 && now >= _nextJoin) { _nextJoin = now + 1000; Knock(); }
+            if (now - _heard > Server.Kept) { Error = "The connection to the host was lost."; return; }
             if (now >= _nextPing) { _nextPing = now + (_pings.Count < 8 ? 100 : 500); Send(Wire.Pack(Wire.Kind.Ping, w => { w.Write(_token); w.Write(Clock.Ms); w.Write(Ping); })); }
-            if (now >= _nextInfo) { _nextInfo = now + 200; lock (_lock) Send(Wire.Pack(Wire.Kind.Info, w => { w.Write(_token); w.Write(_car); w.Write(_stage); w.Write(_on); w.Write(_race); w.Write(_finish); foreach (var f in _splits) w.Write(f); })); }
+            if (now >= _nextInfo) { _nextInfo = now + 200; lock (_lock) Send(Wire.Pack(Wire.Kind.Info, w => { w.Write(_token); w.Write(++_infos); w.Write(_car); w.Write(_stage); w.Write(_on); w.Write(_race); w.Write(_finish); foreach (var f in _splits) w.Write(f); w.Write(_hurt); w.Write(_home); })); }
         }
         void Take(byte[] b)
         {
@@ -253,24 +286,27 @@ namespace W2W
                 if (v != Wire.Version) return; var now = Clock.Ms;
                 lock (_lock) switch (k)
                     {
-                        case Wire.Kind.Welcome: if (r.ReadUInt32() == _nonce && _token == 0) { Id = r.ReadByte(); _heard = now; _token = r.ReadUInt32(); } break;
+                        case Wire.Kind.Welcome: if (r.ReadUInt32() == _nonce) { int id = r.ReadByte(); var token = r.ReadUInt32(); _heard = now; if (token != _token) { if (id != Id) _cars.Clear(); Id = id; _token = token; } } break;
+                        case Wire.Kind.Leave: if (r.ReadUInt32() == _nonce) Error = "The host has closed the race."; break;
                         case Wire.Kind.Pong:
                             {
-                                _heard = now; double sent = r.ReadDouble(), host = r.ReadDouble(), trip = now - sent; if (trip < 0 || trip > 5000) return; _pings.Enqueue(new[] { trip, host - (sent + trip / 2) }); while (_pings.Count > 10) _pings.Dequeue();
-                                var best = _pings.OrderBy(x => x[0]).First(); _off = best[1]; Ping = (float)_pings.Average(x => x[0]); _synced = _pings.Count >= 3; break; // the quickest round trip tells the time best
+                                _heard = now; double sent = r.ReadDouble(), host = r.ReadDouble(), trip = now - sent; if (trip < 0 || trip > 5000) return; _pings.Enqueue(new[] { trip, host - (sent + trip / 2) }); while (_pings.Count > 20) _pings.Dequeue();
+                                var best = _pings.OrderBy(x => x[0]).First(); _aim = best[1]; Slide(); Ping = (float)_pings.Average(x => x[0]); _synced = _pings.Count >= 3; break; // the quickest round trip tells the time best
                             }
-                        case Wire.Kind.Lobby: if (_token != 0) { _heard = now; Lobby = W2W.Lobby.Read(r); foreach (var gone in _cars.Keys.Where(i => Lobby.Of(i) == null).ToList()) _cars.Remove(gone); } break;
-                        case Wire.Kind.State: { int id = r.ReadByte(); var s = State.Read(r); State was; if (_token == 0 || id == Id || !s.Sane()) return; if (_cars.TryGetValue(id, out was) && (int)(s.Seq - was.Seq) <= 0 && was.Seq - s.Seq < 600) return; _cars[id] = s; break; }
+                        case Wire.Kind.Lobby: if (_token != 0) { _heard = now; var l = W2W.Lobby.Read(r); if (Lobby.Seq != 0 && (int)(l.Seq - Lobby.Seq) <= 0) return; Lobby = l; foreach (var gone in _cars.Keys.Where(i => Lobby.Of(i) == null).ToList()) _cars.Remove(gone); } break;
+                        case Wire.Kind.State: { int id = r.ReadByte(); var s = State.Read(r); State was; if (_token == 0 || id == Id || !s.Sane()) return; if (_cars.TryGetValue(id, out was) && (int)(s.Seq - was.Seq) <= 0) return; _cars[id] = s; break; }
                     }
             }
-            catch (EndOfStreamException) { } catch (IOException) { } catch (FormatException) { } catch (ArgumentException) { }
+            catch (Exception) { } // a broken packet: forget it
         }
         public bool Synced { get { return _synced; } }
-        public double HostNow { get { lock (_lock) return Clock.Ms + _off; } }
-        public double Offset { get { lock (_lock) return _off; } }
+        /// <summary>A better idea of the host's time comes in slowly, 1 ms in 100: at 150 km/h a step of 10 ms is a jump of 40 cm, for every car.</summary>
+        double Slide() { var now = Clock.Ms; double d = _aim - _off, most = (now - _slid) * 0.01; _off = Math.Abs(d) > 50 || _pings.Count < 10 ? _aim : _off + Math.Max(-most, Math.Min(most, d)); _slid = now; return _off; }
+        public double HostNow { get { lock (_lock) return Clock.Ms + Slide(); } }
+        public double Offset { get { lock (_lock) return Slide(); } }
         /// <summary>s.T is in this PC's clock; it goes out in the host's.</summary>
-        public void Move(State s) { if (!Connected || !_synced) return; lock (_lock) { s.T += _off; s.Seq = ++_seq; } if (s.Sane()) Send(Wire.Pack(Wire.Kind.State, w => { w.Write(_token); s.Write(w); })); }
-        public void Tell(string car, string stage, bool on, uint race, double finish, float[] splits = null) { lock (_lock) { _splits = splits != null && splits.Length == Player.Sectors ? splits : Player.NoSplits(); _car = Text.Id(car); _stage = Text.Id(stage); _on = on; _race = race; _finish = finish; } }
+        public void Move(State s) { if (!Connected || !_synced) return; lock (_lock) { s.T += Slide(); s.Seq = ++_seq; } if (s.Sane()) Send(Wire.Pack(Wire.Kind.State, w => { w.Write(_token); s.Write(w); })); }
+        public void Tell(string car, string stage, bool on, uint race, double finish, float[] splits = null, byte[] damage = null, bool home = false) { lock (_lock) { _hurt = damage != null && damage.Length == Player.Hurt ? damage : new byte[Player.Hurt]; _home = home; _splits = splits != null && splits.Length == Player.Sectors ? splits : Player.NoSplits(); _car = Text.Id(car); _stage = Text.Id(stage); _on = on; _race = race; _finish = finish; } }
         public void Begin() { uint race; lock (_lock) race = Lobby.Race; if (Connected) for (int i = 0; i < 3; i++) Send(Wire.Pack(Wire.Kind.Begin, w => { w.Write(_token); w.Write(race); })); } // three times: the host only takes the first
         public Dictionary<int, State> Cars() { lock (_lock) return new Dictionary<int, State>(_cars); }
         public Lobby Now() { lock (_lock) return Lobby; }

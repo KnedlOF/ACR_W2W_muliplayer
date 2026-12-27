@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
 
 namespace W2W
 {
@@ -19,13 +19,18 @@ namespace W2W
     {
         [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
         [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
-        public readonly Server Server; public readonly Client Client; public readonly List<Bot> Bots = new List<Bot>(); readonly Bridge _b; readonly Thread _t; volatile bool _stop; volatile FromGame _g; uint _key; bool _first = true;
+        public readonly Server Server; public readonly Client Client; public readonly List<Bot> Bots = new List<Bot>(); readonly Bridge _b; readonly Thread _t; volatile bool _stop; volatile FromGame _g; string _kind = ""; double _on = -1e9; uint _key; bool _first = true;
         public FromGame Game { get { return _b.GameThere ? _g : null; } }
         public Session(Bridge b, Server server, Client client) { _b = b; Server = server; Client = client; _t = Safe.Thread(Run); }
-        public void SetBots(int n, Line line) { while (Bots.Count > n) { Bots[Bots.Count - 1].Dispose(); Bots.RemoveAt(Bots.Count - 1); } while (Bots.Count < n) Bots.Add(new Bot(new IPEndPoint(IPAddress.Loopback, Server.Port), Server.Code, Bots.Count, line, () => Game, _b.Road)); }
+        /// <summary>kind: "" drives by itself, "bad" over a bad line, "echo" repeats the host's own drive, "echobad" both.</summary>
+        public void SetBots(int n, string kind)
+        {
+            if (kind != _kind) { foreach (var x in Bots) x.Dispose(); Bots.Clear(); _kind = kind; } var line = kind.EndsWith("bad") ? new Line { Delay = 55, Jitter = 25, Loss = 0.03 } : new Line { Delay = 12, Jitter = 5, Loss = 0.002 };
+            while (Bots.Count > n) { Bots[Bots.Count - 1].Dispose(); Bots.RemoveAt(Bots.Count - 1); } while (Bots.Count < n) Bots.Add(new Bot(new IPEndPoint(IPAddress.Loopback, Server.Port), Server.Code, Bots.Count, line, () => Game, _b.Road, kind.StartsWith("echo")));
+        }
         public string Note()
         {
-            if (Client.Error != "") return Client.Error; var l = Client.Now(); if (l.Phase != Phase.Lobby) return ""; if (Server == null) return "Waiting for the host to start"; var w = Server.Waiting(); if (w != "") return w; if (l.Players.Count < 2) return "Waiting for other players"; return "Everybody is here. F9 starts the race";
+            if (Client.Error != "") return Client.Error; if (Client.Lost) return "The connection is gone. Trying again"; var l = Client.Now(); if (l.Phase != Phase.Lobby) return ""; if (Server == null) return "Waiting for the host to start"; var w = Server.Waiting(); if (w != "") return w; if (l.Players.Count < 2) return "Waiting for other players"; return "Everybody is here. F9 starts the race";
         }
         void Run()
         {
@@ -35,11 +40,14 @@ namespace W2W
                 try
                 {
                     var g = _b.Read(); var l = Client.Now();
-                    if (g != null) { _g = g; Client.Tell(g.Car, g.Stage, g.OnStage, g.Race, g.Finish, g.Splits); if (g.OnStage) Client.Move(g.S); if (_first) { _first = false; _key = g.BeginKey; } else if (g.BeginKey != _key) { _key = g.BeginKey; if (Server != null) Client.Begin(); } }
+                    if (g != null) {
+                        _g = g; if (g.OnStage) _on = Clock.Ms; if (g.OnStage || Clock.Ms - _on > 1000) Client.Tell(g.Car, g.Stage, g.OnStage, g.Race, g.Finish, g.Splits, g.Damage, g.Home); // off the stage for a few pictures only: the others must not see the car go and come
+                        if (g.OnStage && g.Sure) Client.Move(g.S); if (_first) { _first = false; _key = g.BeginKey; } else if (g.BeginKey != _key) { _key = g.BeginKey; if (Server != null) Client.Begin(); }
+                    }
                     else if (!_b.GameThere) Client.Tell("", "", false, l.Race, -1);
                     if (Clock.Ms > note) { note = Clock.Ms + 250; says = Note(); } if (Clock.Ms > next) { next = Clock.Ms + 7; _b.Write(Client, Server != null, says); }
                 }
-                catch (IOException) { }
+                catch (IOException) { } catch (Exception e) { System.Diagnostics.Trace.WriteLine("ACR W2W: " + e); } // whatever it was: this thread is what makes the car seen
                 Thread.Sleep(2);
             }
             timeEndPeriod(1);
@@ -76,7 +84,7 @@ namespace W2W
         public static void Start(string net)
         {
             if (_started) return; _started = true; _dir = Path.GetFullPath(Path.Combine(net, "..", "link")); Directory.CreateDirectory(_dir); foreach (var f in new[] { "cmd.txt", "cmd.tmp", "ui.txt" }) File.Delete(Path.Combine(_dir, f));
-            _b = new Bridge(_dir); AppDomain.CurrentDomain.ProcessExit += (o, e) => { var s = _s; if (s != null) s.Client.Goodbye(); }; Safe.Thread(Run);
+            _b = new Bridge(_dir); AppDomain.CurrentDomain.ProcessExit += (o, e) => { var s = _s; if (s != null) { s.Client.Goodbye(); if (s.Server != null) s.Server.Goodbye(); } }; Safe.Thread(Run);
         }
         public static void Stop() { End(); _b.Dispose(); _started = false; }
         static void Run()
@@ -90,7 +98,7 @@ namespace W2W
                     var s = _s; if (s != null && s.Client.Error != "") { var e = s.Client.Error; End(); _said = e; }
                     if (Clock.Ms > next) { next = Clock.Ms + 200; Show(); }
                 }
-                catch (IOException) { } catch (UnauthorizedAccessException) { }
+                catch (Exception) { } // a file in use, or anything else: next time
                 Thread.Sleep(40);
             }
         }
@@ -111,7 +119,7 @@ namespace W2W
                 case "copy": if (v != null) { Clip(_public && v.Public.Contains(".") ? _invite.Replace("ACR W2W " + v.Code + " ", "ACR W2W " + v.Code + " " + v.Public + ",") : _invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
                 case "auto": if (v != null) v.Auto = n == 1; break;
                 case "gap": if (v != null) v.Gap = Math.Max(0, Math.Min(120, n)); break;
-                case "bots": if (v != null) { for (int i = 0; i < 100 && !_s.Client.Connected; i++) Thread.Sleep(10); /* the host has the first seat */ _bots = Math.Max(0, Math.Min(3, n)); _s.SetBots(_bots, at(2) == "bad" ? new Line { Delay = 55, Jitter = 25, Loss = 0.03 } : new Line { Delay = 12, Jitter = 5, Loss = 0.002 }); } break;
+                case "bots": if (v != null) { for (int i = 0; i < 100 && !_s.Client.Connected; i++) Thread.Sleep(10); /* the host has the first seat */ _bots = Math.Max(0, Math.Min(3, n)); _s.SetBots(_bots, at(2) == "bad" || at(2) == "echo" || at(2) == "echobad" ? at(2) : ""); } break;
                 case "start": if (v != null) { var w = v.Waiting(); if (w != "") _said = w; else v.Start(); } break;
             }
         }
@@ -150,7 +158,7 @@ namespace W2W
             var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\n" + (_found == "" ? "" : "found|" + _found + "\n"));
             if (s != null)
             {
-                var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\norder|" + v.Order + "\npub|" + (_public ? v.Public : "") + "\nport|" + v.Port + "\nbots|" + _bots + "\n");
+                var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby || s.Client.Lost ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\norder|" + v.Order + "\npub|" + (_public ? v.Public : "") + "\nport|" + v.Port + "\nbots|" + _bots + "\n");
                 foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "|" + p.Id + "\n"); if (l.Stage != "") t.Append("stage|" + l.Stage + "\n");
             }
             t.Append("end\n"); var x = t.ToString(); if (x == _last) return; File.WriteAllText(Path.Combine(_dir, "ui.txt"), x, new UTF8Encoding(false)); _last = x;

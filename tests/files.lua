@@ -1,6 +1,11 @@
--- Reads the file the app wrote for the game with the same lines main.lua uses: both sides must agree on every byte.
-local f = io.open(arg[1], "rb"); local src = f:read("a"); f:close(); f = io.open(arg[2], "rb"); local b = f:read("a"); f:close()
-local head, car = src:match('local HEAD, CAR = "([^"]+)" %.%. %("f"%):rep%(6%), "([^"]+)" %.%. %("f"%):rep%(24%)'); head = head .. ("f"):rep(6); car = car .. ("f"):rep(24); local out = src:match('string%.pack%("([^"]+)" %.%. %("f"%):rep%(24%)') .. ("f"):rep(24)
-local h = { string.unpack(head, b) }; local at = h[#h]; local c = { string.unpack(car, b, at) }; local function text(s) return s:match("^[^%z]*") end
-assert(h[2] == 1 and h[4] == 1 and h[6] == 2, "head"); assert(text(h[11]) == "Ana", "name"); assert(text(h[12]) == "Živjo", "note"); assert(c[1] == 2 and text(c[5]) == "Bor" and text(c[6]) == "SkodaFabiaRSRally2/SkodaFabiaRSRally2", "car"); assert(c[11] == 77 and c[17] == 700 and c[24] == 14 and c[25] == 5000 and c[27] == 0.25 and c[28] == 3, "place"); assert(string.unpack("<I4", b, 1021) == h[1], "end")
-assert(c[29] == 61.5 and c[30] == -1 and h[13] == -1, "sectors"); assert(string.packsize(out) == 253, "out is " .. string.packsize(out)); print("ok   files: app and game agree")
+-- Runs the very lines of main.lua that read and write the two files, on what the app wrote and on what it reads: both sides must agree on every byte.
+local function whole(name) local f = assert(io.open(name, "rb")); local s = f:read("a"); f:close(); return s end
+local src, b, want = whole(arg[1]), whole(arg[2]), whole((arg[2]:gsub("sample_in", "sample_out"))); local tmp = arg[2]:gsub("sample_in%.bin$", "filestest_")
+local part = assert(src:match("\n(local HEAD, CAR = .-)\nlocal menu = "), "the part of main.lua about the two files isn't where it was")
+local function put(name, s) local f = assert(io.open(tmp .. name, "wb")); f:write(s); f:close() end; put("in.bin", b); put("out.bin", ("\0"):rep(#want))
+local read, tell, get, close = assert(load("local link = ...; " .. part .. "\nreturn read_app, tell, function() return app end, function() if inn then inn:close() end; if out then out:close() end end"))(tmp)
+read(1); local a = assert(get(), "nothing was read"); local c = a.cars[1]; assert(a.on and a.host and a.count == 2 and #a.cars == 1, "head"); assert(a.name == "Ana", "name"); assert(a.note == "Živjo", "note")
+assert(c.used == 2 and c.name == "Bor" and c.car == "SkodaFabiaRSRally2/SkodaFabiaRSRally2" and c.finish == 65000, "car"); local s = c.state; assert(s.x == 77 and s.vx == 700 and s.s == 14 and s.rpm == 5000 and s.brake == 0.25 and s.lamps == 3, "place"); assert(c.splits[1] == 61.5 and c.splits[2] == -1 and a.splits[1] == -1, "sectors")
+local hurt = {}; for i = 1, 32 do hurt[i] = string.char(i * 7 % 256) end; hurt = table.concat(hurt); assert(c.damage == hurt, "damage"); assert(c.home == true, "home")
+local f = {}; for i = 1, 24 do f[i] = i - 0.5 end; for _ = 1, 9 do tell(12.5, true, 3, 2, -1, "One", "A/B", f, hurt, true) end; close(); local got = whole(tmp .. "out.bin"); assert(#got == 352, "out is " .. #got); assert(got == want, "out differs")
+os.remove(tmp .. "in.bin"); os.remove(tmp .. "out.bin"); print("ok   files: app and game agree")
