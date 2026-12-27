@@ -23,7 +23,8 @@ return function(link, log, try, live)
     end
     local function player() local n; pcall(function() n = U.GetPlayerController().PlayerState:GetPlayerName():ToString() end); return ((n or "Player"):gsub("[|\r\n]", "")) end
     -- The game builds its page anew now and then and the old one lives on for a while, so there can be several tiles: { b = the button, second = the game's tile above it, fresh = rounds left to recolour }
-    local function chosen(t) pressed = t.b; open = true end
+    local deaf = false
+    local function chosen(t) if deaf then return end; pressed = t.b; open = true end
     local function focused() for _, t in ipairs(tiles) do local good, on = pcall(function() return ok(t.b) and t.b:HasFocusedDescendants() end); if good and on then return t end end end
     RegisterHook("/Script/CommonUI.CommonButtonBase:HandleButtonClicked", function(self) if there then pcall(function() local n = self:get():GetFullName(); for _, t in ipairs(tiles) do if ok(t.b) and t.b:GetFullName() == n then chosen(t); return end end end) end end)
     RegisterKeyBind(Key.RETURN, function() enter = true end); local nudge = 0; RegisterKeyBind(Key.LEFT_ARROW, function() nudge = -1 end); RegisterKeyBind(Key.RIGHT_ARROW, function() nudge = 1 end); RegisterKeyBind(Key.ESCAPE, function() escape = true end)
@@ -111,7 +112,9 @@ return function(link, log, try, live)
         if place then local g = live("GarageComponent"); if not g then return end; g:SelectTrackLocation(FName(place)); g:SelectTrackVariant(FName(id)); if g:GetSelectedTrackVariantId():ToString() ~= id then if menu.missing ~= id then menu.missing = id; log("this game doesn't have the host's stage " .. id) end; return end end -- the game would take any name and then load nothing
         menu.missing = nil; local c = live("PlayerRaceConfigurationComponent"); if c then c:ServerSetTrack(FName(id)) end
     end
-    local function to_stage() close(); order("note"); if os.time() - opened < 2 then return end; opened = os.time(); ours = true; local fsm = live("FSM_MainPCClient_C"); local t = { Type = 1, Value = FName("SetupFreePractice") }; if fsm and fsm:IsValidTransition(t) then fsm:Trigger(t) else log("the menu isn't ready for it") end end
+    -- ACR Recce keeps its mode when its tile was pressed and then left with Back, and would lay its notebook over our race. It ends when it hears that Free Practice was pressed, so our tile says that once.
+    local function end_recce() local b = pressed; if not ok(b) then return end; local name = b.ButtonName; local n = name:ToString(); deaf = true; pcall(function() b.ButtonName = FName("FreePractice"); b:HandleButtonClicked() end); b.ButtonName = FName(n); deaf = false end
+    local function to_stage() if os.time() - opened >= 2 then try("recce", end_recce) end; close(); order("note"); if os.time() - opened < 2 then return end; opened = os.time(); ours = true; local fsm = live("FSM_MainPCClient_C"); local t = { Type = 1, Value = FName("SetupFreePractice") }; if fsm and fsm:IsValidTransition(t) then fsm:Trigger(t) else log("the menu isn't ready for it") end end
     local form, last = false, { ip = "", code = "" }; do local f = io.open(link .. "last.txt", "r"); if f then last.ip = (f:read("l") or ""):gsub("[^%w%.:%-]", ""); f:close() end end
     local function show_form(on) form = on; ui.said = ""; if page then page.dirty = true; page.state = nil; if on then page.box[1]:SetText(FText(last.ip)); page.box[2]:SetText(FText(last.code)); page.filled = false; ui.found = nil; order("look") end end end
     local function typed(i) local s = ""; pcall(function() s = page.box[i]:GetText():ToString() end); return (s:gsub("[^%w%.:,%-]", "")) end

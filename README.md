@@ -1,6 +1,6 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.8.1. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.8.2. No game file is changed.
 
 The others' cars are the game's own cars: their springs work, they dive when braking and lean in bends, their wheels lock and spin, and they throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can lean on each other:** cars push each other away softly instead of being thrown around. Over the internet each of you sees a knock a little differently.
 
@@ -60,7 +60,7 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## If something is off
 
-- **"Not the same version":** everybody needs the same version of ACR W2W. 0.8 and 0.8.1 can play together, but not with any older one.
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.8, 0.8.1 and 0.8.2 can play together, but not with any older one.
 - **It runs slower with others close by:** three more whole cars cost something. With three around you expect about a quarter less (88 down to 61-66 on our test PC, in Sweden).
 - **No Wheel to Wheel tile:** the zip is unpacked in the wrong place. `dwmapi.dll` must be next to `acr.exe`.
 - **A short hitch every second, even alone:** if you also use ACR Recce and moved its folder, open ACR Recce from the new place and put it in the game again.

@@ -190,6 +190,17 @@ namespace W2W
             } }
             var l = new Lobby { Stage = new string('s', 63) }; for (int i = 0; i < Wire.Most; i++) l.Players.Add(new Player { Name = new string('n', 23), Car = new string('c', 63), Stage = new string('s', 63) }); int size = Wire.Pack(Wire.Kind.Lobby, l.Write).Length; Is(size < 1200, "packets: four players are " + size + " bytes at most");
         }
+        static void Knock()
+        {
+            // the bot stands at 0,0 facing +Y; a car comes from behind at 50 km/h, both give way by the same rule
+            foreach (var way in new[] { new[] { 0.0, -900, 0, 1400 }, new[] { -500.0, 40, 700, 0 } })
+            {
+                double x = 0, y = 0, vx = 0, vy = 0, near = 1e9; var o = new State { X = (float)way[0], Y = (float)way[1], Vx = (float)way[2], Vy = (float)way[3] };
+                for (int i = 0; i < 180; i++) { var me = new State { X = (float)x, Y = (float)y, Vx = (float)vx, Vy = (float)vy }; var k = Bot.Push(x, y, 0, 0, vx, vy, o, 0.016); var q = Bot.Push(o.X, o.Y, 0, 0, o.Vx, o.Vy, me, 0.016); vx += k[0]; vy += k[1]; o.Vx += (float)q[0]; o.Vy += (float)q[1]; x += vx * 0.016; y += vy * 0.016; o.X += o.Vx * 0.016f; o.Y += o.Vy * 0.016f; near = Math.Min(near, way[0] == 0 ? y - o.Y : x - o.X); }
+                double whole = way[0] == 0 ? 440 : 196; Is(near > whole - 75, "knock: at most " + (whole - near).ToString("0") + " cm into each other"); Is(way[0] == 0 ? vy > 600 : vx > 300, "knock: the test driver is pushed on");
+            }
+            Is(Bot.Push(0, 0, 0, 0, 0, 0, new State { X = 300, Y = 0 }, 0.016).All(q => q == 0) && Bot.Push(0, 0, 0, 0, 0, 0, new State { Z = 400 }, 0.016).All(q => q == 0), "knock: nothing without touching");
+        }
         static void Echo()
         {
             using (var s = new Server(0, "ABCDE")) using (var a = new Client(To(s), "ABCDE", "Ana"))
@@ -208,7 +219,7 @@ namespace W2W
         }
         public static int Main(string[] only)
         {
-            Directory.CreateDirectory("build"); var all = new Action[] { Joining, Lines, Garbage, Race, Files, Menu, Silence, Flicker, Clocks, Home, Echo }.Where(t => only.Length == 0 || only.Contains(t.Method.Name)).Select(t => new Thread(() => { try { t(); } catch (Exception e) { Is(false, t.Method.Name + ": " + e); } })).ToList(); all.ForEach(t => t.Start()); all.ForEach(t => t.Join()); Console.WriteLine(_bad == 0 ? "All fine." : _bad + " failed."); return _bad;
+            Directory.CreateDirectory("build"); var all = new Action[] { Joining, Lines, Garbage, Race, Files, Menu, Silence, Flicker, Clocks, Home, Knock, Echo }.Where(t => only.Length == 0 || only.Contains(t.Method.Name)).Select(t => new Thread(() => { try { t(); } catch (Exception e) { Is(false, t.Method.Name + ": " + e); } })).ToList(); all.ForEach(t => t.Start()); all.ForEach(t => t.Join()); Console.WriteLine(_bad == 0 ? "All fine." : _bad + " failed."); return _bad;
         }
     }
 }

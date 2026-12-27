@@ -274,9 +274,9 @@ local function to_grid(pawn)
     x = x - dy / n * side; y = y + dx / n * side; local rot = KM:MakeRotFromYZ({ X = dx, Y = dy, Z = dz }, { X = 0, Y = 0, Z = 1 }); local q = KM:Conv_RotatorToQuaternion(rot) -- the game builds its cars sideways: they drive along their Y
     pawn:SetPhysicsTransform({ Translation = { X = x, Y = y, Z = z + 15 }, Rotation = { X = q.X, Y = q.Y, Z = q.Z, W = q.W }, Scale3D = { X = 1, Y = 1, Z = 1 } }, true); at_i = nil; me.safe = nil; locked = nil; lock(false); hold = { x, y, app.game + 0.7 }; N.back(app.game); log("race " .. app.race .. ": grid place " .. app.slot + 1)
 end
-local function gentle(pawn, dt) -- your half of a contact: a firm push away, never a blow
+local function gentle(pawn, dt) -- your half of a contact: a firm push away, the firmer the harder you meet, so that nobody drives through anybody. The other half is theirs (Bridge.cs for test drivers)
     if hold then return end; local px, py = 0, 0
-    for _, c in pairs(others) do local o = c.near; if o then local deep, nx, ny = touch(o[1], o[2], o[3], o[4]); if deep then local more = math.min(300, deep * 6) - ((o[5] - me.n.vx) * nx + (o[6] - me.n.vy) * ny); if more > 0 then more = math.min(3500 * dt, more * 0.5); px = px - nx * more; py = py - ny * more end end end end
+    for _, c in pairs(others) do local o = c.near; if o then local deep, nx, ny = touch(o[1], o[2], o[3], o[4]); if deep then local more = math.min(300, deep * 6) - ((o[5] - me.n.vx) * nx + (o[6] - me.n.vy) * ny); if more > 0 then more = math.min((3500 + more * 8) * dt, more * 0.5); px = px - nx * more; py = py - ny * more end end end end
     if px ~= 0 or py ~= 0 then local v = pawn:GetVelocityCMS(); pawn:SetVelocityCMS({ X = v.X + px, Y = v.Y + py, Z = v.Z }) end
 end
 local function run_race(pawn, now, l, pushing)
@@ -340,16 +340,17 @@ local function panel(now)
     elseif done >= 0 and me.to_go then put("big", ""); put("under", "Drive on to the marshal and stop there   " .. me.to_go .. " m", WHITE)
     else put("big", ""); put("under", app.phase == 0 and app.note or app.phase == 3 and (app.host and "Press F9 for another race" or "The host can start another race") or "", WHITE) end
 end
+local frame = 0
 local function draw(now, pawn)
     local paused = G:IsGamePaused(pc); local sheet = not paused and (app.phase == 3 or F.home); local vis = (paused or sheet) and 1 or 3; if hud.vis ~= vis then hud.vis = vis; hud.w:SetVisibility(vis) end; if not sheet then F.hide() end; if paused then return end
     if sheet then if now >= hud.next or now < hud.next - 1 then hud.next = now + 0.2; F.show(pc, standing(), math.min(6, #marks - 1), stage, app.phase == 3 and (app.host and "Press F9 for another race" or "The host can start another race") or "Waiting for the others") end; return end
     if now >= hud.next or now < hud.next - 1 then hud.next = now + 0.1; panel(now) end
-    life.rank(others, now); dust.thin = menu.thin(); names.show(hud.tags, others, pc, now, menu.tags(), COLOUR, function(c) return (c.state.s or 0) > (me.s or 0) end)
+    life.rank(others, now); dust.thin = menu.thin(); if frame % 10 == 0 then local e = pc.PlayerCameraManager; dust.order(others, e:GetCameraLocation(), e:GetCameraRotation().Yaw, me.n) end; names.show(hud.tags, others, pc, now, menu.tags(), COLOUR, function(c) return (c.state.s or 0) > (me.s or 0) end)
 end
 
 -- ------------------------------------------------------------------ every picture
 local HANDS = { dress = dress, away = away, hurt = scars.show }
-local world, frame, active, slow, car, last, last_tell = "", 0, false, 0, "", 0, 0
+local world, active, slow, car, last, last_tell = "", false, 0, "", 0, 0
 local turns, pushed, in_menu = 0, nil, false
 local cost, count = 0, 0
 local parked, pose -- pose: what the others were last told about my car. parked: since when the cars wait unseen: a restart takes the race away for a moment, and making all cars anew just then crashed the game
@@ -373,14 +374,14 @@ local function step()
     if not ok(pc) then return end
     if frame % 60 == 0 and not G:IsGamePaused(pc) then try("bodies", function() keep_up(now) end) end
     if not active or not app then wants = false; if now - last_tell > 0.1 or now < last_tell then last_tell = now; try("tell", function()
-        if parked and G:IsGamePaused(pc) then parked = now end; if parked and pose and app and now >= parked and now - parked < 40 then tell(now, true, begin, race or 0, done, stage, car, pose[1], pose[2], pose[3], pose[4]) else tell(now, false, begin, 0, -1, "", "", ZERO) end end) end; if tape.playing(now) then if parked then parked = now end; try("replay", function() tape.step(others, now, dt, pc, HANDS) end) end; return end -- in the pause menu, a replay and a restart, and until the game is back from it: the car stands there for the others, and the race is still ours
+        if parked and G:IsGamePaused(pc) then parked = now end; if parked and pose and app and now >= parked and now - parked < 40 then tell(now, true, begin, race or 0, done, stage, car, pose[1], pose[2], pose[3], pose[4]) else tell(now, false, begin, 0, -1, "", "", ZERO) end end) end; if tape.playing(now) then if parked then parked = now end; dust.thin = menu.thin(); try("replay", function() if frame % 10 == 0 then local e = pc.PlayerCameraManager; dust.order(others, e:GetCameraLocation(), e:GetCameraRotation().Yaw) end; tape.step(others, now, dt, pc, HANDS); if ok(pc.Pawn) then dust.guard(others, pc.Pawn:K2_GetActorLocation()) end end) end; return end -- in the pause menu, a replay and a restart, and until the game is back from it: the car stands there for the others, and the race is still ours
     local pawn = pc.Pawn; if not ok(pawn) then return end; local paused = G:IsGamePaused(pc); local l = sample(pawn, now, paused); if not me.s then return end
     if wants then wants = false; if app.host then begin = begin + 1 end end
     try("big clock", function() big_clock(now) end)
     if frame % 5 == 0 then try("game clock", function() game_clock(now) end); try("distance", function() distance(now) end) end; try("notes", function() N.step(pc, now, frame % 5 == 1) end)
     turns = turns + 1; local pushing = turns % 2 == 0
     try("race", function() run_race(pawn, now, l, pushing); passed(now); me.car = car; local _; _, me.to_go = F.step(done, me.s, math.sqrt(me.n.vx ^ 2 + me.n.vy ^ 2), now) end)
-    if now - last_tell >= 0.0155 or now < last_tell then last_tell = now; local n = me.n; local live, steer = life.NOTHING, 0; try("my wheels", function() live, steer = life.mine(pawn, n, now) end)
+    if now - last_tell >= 0.0155 or now < last_tell then last_tell = now; local n = me.n; local live, steer = life.NOTHING, 0; try("my wheels", function() live, steer = life.mine(pawn, n, now, dust.soft(now)) end)
         local pedals = pawn:GetControlsStatus(); local lamps = 0; try("my lamps", function() lamps = my_lamps(pawn, now) end); try("tell", function() local f = { n.x, n.y, n.z, n.pitch, n.yaw, n.roll, n.vx, n.vy, n.vz, n.ax, n.ay, n.yr, steer, me.s, pawn:GetRPMS(), pedals.gas, pedals.Brake, lamps, splits[1] or -1, splits[2] or -1, splits[3] or -1, splits[4] or -1, splits[5] or -1, splits[6] or -1 }; tell(now, true, begin, race or 0, done, stage, car, f, scars.read(pawn, now), F.home, live); for i = 7, 12 do f[i] = 0 end; f[16] = 0; f[17] = 0; pose = { f, scars.read(pawn, now), F.home, live } end) end
     if frame % 3 == 0 and not paused then try("respawn", function() respawn(pawn, now) end) end
     if pushing then try("contact", function() gentle(pawn, dt) end) end
@@ -392,7 +393,7 @@ local function step()
         if turns % 60 == 1 then solid = { pawn }; for _, o in pairs(others) do if ok(o.actor) then solid[#solid + 1] = o.actor end end end
         if turns % 10 == 3 and not paused then try("my dust", function() dust.look(pawn, math.sqrt(me.n.vx ^ 2 + me.n.vy ^ 2), now) end); try("my ground", function() life.listen(pawn, now) end) end
         if turns % 6 == 0 then local r = pc.PlayerCameraManager:GetCameraRotation(); local x, y = math.cos(math.rad(r.Yaw)), math.sin(math.rad(r.Yaw)); for _, o in pairs(others) do o.ahead = o.pos and (o.pos.X - l.X) * x + (o.pos.Y - l.Y) * y > 0 end end
-        for _, o in pairs(others) do dress(o, now, turns, frame) end; if not paused then tape.record(others, now) end
+        for _, o in pairs(others) do dress(o, now, turns, frame) end; try("flakes", function() dust.guard(others, l) end); if not paused then tape.record(others, now) end
     end)
     try("screen", function() if hud and ok(hud.w) then draw(now, pawn) end end)
 end
