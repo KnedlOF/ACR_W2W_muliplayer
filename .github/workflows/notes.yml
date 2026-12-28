@@ -1,0 +1,23 @@
+# Updates a published release's description when its docs/v0.9.3.md file changes.
+name: Release notes
+on:
+  push:
+    branches: [main]
+    paths: ["docs/v*.md"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update the descriptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in docs/v*.md; do
+            t=$(basename "$f" .md)
+            if gh release view "$t" >/dev/null 2>&1; then gh release edit "$t" --notes-file "$f"; else echo "$t isn't released yet"; fi
+          done
