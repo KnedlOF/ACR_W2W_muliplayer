@@ -11,6 +11,13 @@ function M.ahead(s, t)
     local vx, vy = s.vx + s.ax * d, s.vy + s.ay * d; return { x = s.x + s.vx * d + s.ax * h + vx * more, y = s.y + s.vy * d + s.ay * h + vy * more, z = s.z + s.vz * (d + more), pitch = s.pitch, yaw = s.yaw + s.yr * d, roll = s.roll, vx = vx * left, vy = vy * left, vz = s.vz * left, yr = s.yr * left }
 end
 
+-- The game's physics has a clock of its own: from one picture to the next your car has driven a few ms more or less than the picture took, at 100 km/h 10 to 40 cm. Your view goes
+-- with it, so a car beside you, shown where it is at the time of the picture, seemed to jump to and fro. This tells how far your car is ahead of the picture's time (s): the others
+-- are shown at that moment. x, y: how far it went; vx, vy: how fast it was meanwhile (cm/s)
+function M.beat(e, x, y, vx, vy, dt)
+    local v2 = vx * vx + vy * vy; local d = v2 > 90000 and (x * vx + y * vy) / v2 - dt or 0; if math.abs(d) > 0.03 then d = 0 end; return math.max(-0.03, math.min(0.03, (e + d) * math.exp(-dt / 0.3)))
+end
+
 -- side: how far the car is shown beside where it is reckoned to be, so that it never stands in yours. kicks: { t, vx, vy, yr }
 function M.new() return { off = { x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0 }, side = { 0, 0 }, kicks = {} } end
 

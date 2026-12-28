@@ -11,6 +11,7 @@ local NOTHING = ("\0"):rep(20); L.NOTHING = NOTHING
 -- 4 bytes: how high each wheel stands, quarter centimetres; 4: how fast it turns, 2 rad/s; 1: gear (0 neutral, 1-6, 7 reverse), 8 flames, 16 handbrake; then the snow, and 8 bytes for what each wheel throws up (dust.lua). Two are free
 local was = {}
 local function gear_of(pawn) local g = pawn:GetGear():ToString(); return g == "R" and 7 or math.min(6, tonumber(g) or 0) end
+local MANY = require("dust").MANY -- how many effects there are for wheels
 function L.mine(pawn, n, now, soft, under) -- also gives where the front wheel's axle points
     local v = n.vx * math.cos(math.rad(n.yaw + 90)) + n.vy * math.sin(math.rad(n.yaw + 90)); local dt = now - (was.t or 0); local fresh = dt <= 0 or dt > 0.1; local high, fast, steer = {}, {}, 0
     for i = 0, 3 do local t = pawn:GetLocalWheelTransform(i); local q, z = t.Rotation, t.Translation.Z; local x, y, s, w = q.X, q.Y, q.Z, q.W; local a = 2 * math.atan(x, w); if x * x + w * w < 0.5 then a = 2 * math.atan(-y, s) end -- the wheels on the right can be the other way round
@@ -29,7 +30,7 @@ function L.pack(c) -- how this car is shown right now, for the replay
 end
 function L.read(c) -- the 20 bytes of this car, taken apart only when they are new. nil: nobody says how its wheels stand
     local b = c.state.live; if b == c.live_raw then return c.live end; c.live_raw = b; if not b or b:byte(1) == 0 then c.live = nil; return nil end
-    local a = { string.unpack("<BBBBbbbbBBBBBBBBBB", b) }; local u = {}; for i = 1, 4 do local n, s = a[10 + i], a[14 + i]; u[i] = n & 15; u[i + 4] = n >> 4; u[i + 8] = ((s & 15) / 15) ^ 2; u[i + 12] = ((s >> 4) / 15) ^ 2; if u[i] > 9 then u[i] = 0 end; if u[i + 4] > 9 then u[i + 4] = 0 end end; c.live = { high = { a[1] / 4, a[2] / 4, a[3] / 4, a[4] / 4 }, turns = { a[5] * 2, a[6] * 2, a[7] * 2, a[8] * 2 }, gear = a[9] & 7, fire = a[9] & 8 > 0, hand = a[9] & 16 > 0, soft = a[10], under = u }; return c.live
+    local a = { string.unpack("<BBBBbbbbBBBBBBBBBB", b) }; local u = {}; for i = 1, 4 do local n, s = a[10 + i], a[14 + i]; u[i] = n & 15; u[i + 4] = n >> 4; u[i + 8] = ((s & 15) / 15) ^ 2; u[i + 12] = ((s >> 4) / 15) ^ 2; if u[i] > MANY then u[i] = 0 end; if u[i + 4] > MANY then u[i + 4] = 0 end end; c.live = { high = { a[1] / 4, a[2] / 4, a[3] / 4, a[4] / 4 }, turns = { a[5] * 2, a[6] * 2, a[7] * 2, a[8] * 2 }, gear = a[9] & 7, fire = a[9] & 8 > 0, hand = a[9] & 16 > 0, soft = a[10], under = u }; return c.live
 end
 
 -- ---------------------------------------------------------------- springs, for a car that only knows the middle of the road

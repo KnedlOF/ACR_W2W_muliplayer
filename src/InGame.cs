@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.1.0")]
 
 namespace W2W
 {
@@ -30,7 +30,7 @@ namespace W2W
         }
         public string Note()
         {
-            if (Client.Error != "") return Client.Error; if (Client.Lost) return "The connection is gone. Trying again"; var l = Client.Now(); if (l.Phase != Phase.Lobby) return ""; if (Server == null) return "Waiting for the host to start"; var w = Server.Waiting(); if (w != "") return w; if (l.Players.Count < 2) return "Waiting for other players"; return "Everybody is here. F9 starts the race";
+            if (Client.Error != "") return Client.Error; if (Client.Lost) return "The connection is gone. Trying again"; var l = Client.Now(); if (l.Phase != Phase.Lobby) return ""; if (Server == null) return "Waiting for the host to start"; var w = Server.Waiting(); if (w != "") return w; if (l.Players.Count < 2) return "Waiting for other players"; var no = Server.Without(); return no != "" ? "F9 starts the race without " + no + ": the stage isn't in their game, or not all of it" : "Everybody is here. F9 starts the race";
         }
         void Run()
         {
@@ -98,6 +98,50 @@ namespace W2W
         }
     }
 
+    /// <summary>Is a level from a mod installed? A mod can add a stage to the game's lists without having the stage itself. The name of the level's file stands in plain text in the list of files inside a mod's .utoc or .pak.
+    /// The files are only read, on a thread of its own, one level after the other. The level's name is only compared, it never becomes a path.</summary>
+    public static class Levels
+    {
+        public const int No = 0, Yes = 1, Unsure = 2; public static string Paks = ""; public static long MostAll = 1L << 30, MostPak = 32 << 20; static readonly Dictionary<string, int> _known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); static readonly object _lock = new object(), _one = new object();
+        public static void Ask(string level)
+        {
+            if (string.IsNullOrEmpty(level) || level.Length > 80 || !level.All(c => c < 128 && (char.IsLetterOrDigit(c) || c == '_' || c == '-'))) return;
+            lock (_lock) { if (_known.ContainsKey(level) || _known.Count >= 40) return; _known[level] = -1; } Safe.Thread(() => { int r; lock (_one) r = Search(Paks, level); lock (_lock) _known[level] = r; });
+        }
+        public static List<KeyValuePair<string, int>> Known() { lock (_lock) return _known.Where(x => x.Value >= 0).ToList(); }
+        public static int Search(string dir, string level)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return Unsure; dir = Path.GetFullPath(dir).TrimEnd('\\'); var want = Encoding.ASCII.GetBytes((level + ".umap").ToLowerInvariant()); long left = MostAll; bool whole = true;
+                var files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Where(f => { var n = Path.GetFileName(f).ToLowerInvariant(); return (n.EndsWith(".utoc") || n.EndsWith(".pak")) && !(string.Equals(Path.GetDirectoryName(f), dir, StringComparison.OrdinalIgnoreCase) && (n.StartsWith("pakchunk") || n.StartsWith("global"))); }).OrderBy(f => f.EndsWith(".pak", StringComparison.OrdinalIgnoreCase)); // the game's own are left out
+                foreach (var f in files) try
+                    {
+                        using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1))
+                        {
+                            if (f.EndsWith(".pak", StringComparison.OrdinalIgnoreCase) && s.Length > MostPak) s.Position = s.Length - MostPak; /* the list stands at the end */ if (s.Length - s.Position > left) { whole = false; continue; } left -= s.Length - s.Position; if (Holds(s, want)) return Yes;
+                        }
+                    }
+                    catch (IOException) { whole = false; } catch (UnauthorizedAccessException) { whole = false; }
+                return whole ? No : Unsure;
+            }
+            catch (Exception) { return Unsure; }
+        }
+        static bool Name(byte c) { return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '-'; }
+        static bool Holds(Stream s, byte[] want) // want: in small letters. What stands before it must not belong to the name
+        {
+            var b = new byte[1 << 20]; bool first = true; int have = 0, k; while ((k = s.Read(b, have, b.Length - have)) > 0)
+            {
+                have += k; int dot = want.Length - 5; for (int i = Array.IndexOf(b, (byte)'.', 0, have); i >= 0; i = i + 1 < have ? Array.IndexOf(b, (byte)'.', i + 1, have - i - 1) : -1)
+                {
+                    int at = i - dot; if (at < 0 || at + want.Length > have) continue; int j = 0; while (j < want.Length && (b[at + j] >= 'A' && b[at + j] <= 'Z' ? b[at + j] + 32 : b[at + j]) == want[j]) j++; if (j == want.Length && (at == 0 ? first : !Name(b[at - 1]))) return true; // at 0 later on: it was looked at in the piece before
+                }
+                int keep = Math.Min(have, want.Length + 1); Array.Copy(b, have - keep, b, 0, keep); if (keep < have) first = false; have = keep;
+            }
+            return false;
+        }
+    }
+
     /// <summary>What is pressed on a controller, for our page in the menu. The game's own menu takes these buttons for itself, so they are read here, past it. One byte in pad.bin: 1 up, 2 down, 4 left, 8 right (the cross or the left stick), 16 A, 32 B.
     /// Only while the menu asks for it and the game is the window in front.</summary>
     public class Pad
@@ -138,7 +182,7 @@ namespace W2W
         static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = "", _found = "", _at = ""; static int _bots; static bool _public; static bool _connecting, _started; static readonly Pad _pad = new Pad(); static volatile string _new = ""; public static string News = "https://raw.githubusercontent.com/KnedlOF/ACR_W2W_muliplayer/main/version.txt"; /* "": don't ask */
         public static void Start(string net)
         {
-            if (_started) return; _started = true; _dir = Path.GetFullPath(Path.Combine(net, "..", "link")); Directory.CreateDirectory(_dir); foreach (var f in new[] { "cmd.txt", "cmd.tmp", "ui.txt" }) File.Delete(Path.Combine(_dir, f));
+            if (_started) return; _started = true; _dir = Path.GetFullPath(Path.Combine(net, "..", "link")); Levels.Paks = Path.GetFullPath(Path.Combine(net, "..\\..\\..\\..\\..\\..", "Content", "Paks")); /* from acr\Binaries\Win64\ue4ss\Mods\ACR W2W\net */ Directory.CreateDirectory(_dir); foreach (var f in new[] { "cmd.txt", "cmd.tmp", "ui.txt" }) File.Delete(Path.Combine(_dir, f));
             _b = new Bridge(_dir); _pad.Start(_dir); if (News != "") Safe.Thread(() => _new = Update.Newer(Update.Ask(News))); AppDomain.CurrentDomain.ProcessExit += (o, e) => { var s = _s; if (s != null) { s.Client.Goodbye(); if (s.Server != null) s.Server.Goodbye(); } }; Safe.Thread(Run);
         }
         public static void Stop() { End(); _pad.Stop(); _b.Dispose(); _started = false; }
@@ -149,7 +193,7 @@ namespace W2W
             {
                 try
                 {
-                    var f = Path.Combine(_dir, "cmd.txt"); if (File.Exists(f)) { var l = File.ReadAllLines(f, Encoding.UTF8); File.Delete(f); foreach (var x in l) Do(x.Split('|')); next = 0; }
+                    var f = Path.Combine(_dir, "cmd.txt"); if (File.Exists(f)) { var l = File.ReadAllLines(f, Encoding.UTF8); File.Delete(f); next = 0; foreach (var x in l) try { Do(x.Split('|')); } catch (Exception) { } } // one order that fails must not take the others with it
                     var s = _s; if (s != null && s.Client.Error != "") { var e = s.Client.Error; End(); _said = e; }
                     if (Clock.Ms > next) { next = Clock.Ms + 200; Show(); }
                 }
@@ -160,7 +204,7 @@ namespace W2W
         static void End() { var s = _s; _s = null; _bots = 0; _public = false; if (s != null) s.Dispose(); }
         static void Do(string[] a)
         {
-            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note" && a[0] != "stage" && a[0] != "go" && a[0] != "pad" && a[0] != "thin") _said = "";
+            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note" && a[0] != "stage" && a[0] != "go" && a[0] != "pad" && a[0] != "thin" && a[0] != "have" && a[0] != "level") _said = "";
             switch (a[0])
             {
                 case "host": if (_s == null) Host(at(1)); break;
@@ -171,8 +215,10 @@ namespace W2W
                 case "order": if (v != null) v.Order = Math.Max(0, Math.Min(2, n)); break;
                 case "up": if (v != null) v.Up(n); break;
                 case "place": { int to; if (v != null && int.TryParse(at(2), out to)) v.Place(n, to); } break;
-                case "stage": if (v != null) v.Pick(at(1), at(2)); break;
-                case "go": if (v != null) v.Go(); break; // the host is on the way to the stage
+                case "stage": if (v != null) { int m; int.TryParse(at(4), out m); v.Pick(at(1), at(2), at(3), m); } break;
+                case "have": if (_s != null) _s.Client.Have(n, at(2)); break; // is the host's stage in this game
+                case "level": Levels.Ask(at(1)); break; // is this level installed? The answer comes in ui.txt
+                case "go": if (v != null) v.Go(at(1) != "0"); break; // the host is on the way to the stage
                 case "thin": if (v != null) v.Thin = n == 1; break;
                 case "laps": if (v != null) v.Laps = Lobby.Lap(n); break;
                 case "pad": _pad.Want(); break; // the menu can use a controller now; it asks again every few seconds
@@ -198,7 +244,7 @@ namespace W2W
             string code; List<string> hosts; int port; if (!Invitation.Read(invitation, out code, out hosts, out port)) { _said = "That isn't right yet. The IP address looks like 192.168.1.20, the code is 5 letters or digits. The host sees both on this page"; return; }
             _connecting = true; try
             {
-                Show(); foreach (var h in hosts)
+                try { Show(); } catch (IOException) { } /* the game is just reading it: joining goes on all the same */ foreach (var h in hosts)
                 {
                     IPAddress ip; if (!IPAddress.TryParse(h, out ip)) try { ip = Dns.GetHostAddresses(h).FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork); } catch (SocketException) { } if (ip == null) continue;
                     var c = new Client(new IPEndPoint(ip, port), code, Text.Name(name)); var end = Clock.Ms + 2500; while (Clock.Ms < end && !c.Connected && c.Error == "") Thread.Sleep(20);
@@ -220,9 +266,9 @@ namespace W2W
             if (s != null)
             {
                 var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby || s.Client.Lost ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\norder|" + v.Order + "\npub|" + (_public ? v.Public : "") + "\nport|" + v.Port + "\nbots|" + _bots + "\n");
-                foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "|" + p.Id + "\n"); if (l.Stage != "") t.Append("stage|" + l.Stage + "\n"); if (l.Weather != "") t.Append("weather|" + l.Weather + "\n"); if (l.Seq != 0) t.Append("ready|" + (l.Ready ? 1 : 0) + "\nthin|" + (l.Thin ? 1 : 0) + "\nlaps|" + l.Laps + "\n");
+                foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "|" + p.Id + "|" + p.Has + "\n"); if (l.Stage != "") t.Append("stage|" + l.Stage + "\ntitle|" + One(l.Title) + "\nmetres|" + l.Metres + "\n"); if (l.Weather != "") t.Append("weather|" + l.Weather + "\n"); if (l.Seq != 0) t.Append("ready|" + (l.Ready ? 1 : 0) + "\nthin|" + (l.Thin ? 1 : 0) + "\nlaps|" + l.Laps + "\n");
             }
-            t.Append("end\n"); var x = t.ToString(); if (x == _last) return; File.WriteAllText(Path.Combine(_dir, "ui.txt"), x, new UTF8Encoding(false)); _last = x;
+            foreach (var q in Levels.Known()) t.Append("level|" + q.Key + "|" + q.Value + "\n"); t.Append("end\n"); var x = t.ToString(); if (x == _last) return; File.WriteAllText(Path.Combine(_dir, "ui.txt"), x, new UTF8Encoding(false)); _last = x;
         }
     }
 }

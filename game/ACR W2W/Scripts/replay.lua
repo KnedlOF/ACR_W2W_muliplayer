@@ -22,7 +22,7 @@ end
 function R.clear() tape = {}; last_t = -1; mgr = nil; was = false; cars = nil end -- another stage
 
 local next_at = 0
-function R.record(others, now) -- every picture, after the cars were placed
+function R.record(others, now, e) -- every picture, after the cars were placed. e: they are shown so much ahead of the picture's time (motion.lua, M.beat)
     if now < next_at and next_at - now < 1 then return end; next_at = now + R.RATE; local m = manager(now); if not m then return end
     local t = m:GetTime(); if m:GetMaxTime() - t > 0.1 then return end -- not recording: in its menu after a replay
     if t < last_t - 0.001 then cut(t) elseif t - last_t < 0.01 then return end; last_t = t
@@ -31,7 +31,7 @@ function R.record(others, now) -- every picture, after the cars were placed
             local z, pitch, roll = p.z, p.pitch, p.roll; if o.lie and o.state.flags % 2 == 1 then z = z + o.lie[1]; pitch = o.lie[2]; roll = o.lie[3] end
             if o.damage and o.damage ~= c.last_hurt then c.last_hurt = o.damage; c.hurt[#c.hurt + 1] = { t, o.damage }; if #c.hurt > 400 then table.remove(c.hurt, 1) end end
             if #c.open == 0 then c.from = t end; c.to = t
-            c.open[#c.open + 1] = string.pack(FORM, t, p.x, p.y, z, round(turn(pitch) * 180, -32767, 32767), round(turn(p.yaw) * 180, -32767, 32767), round(turn(roll) * 180, -32767, 32767), round(p.steer * 100, -32767, 32767), round(p.rpm, 0, 65535), round(p.gas * 255, 0, 255), round(p.brake * 255, 0, 255), round(p.lamps, 0, 255), life.pack(o))
+            c.open[#c.open + 1] = string.pack(FORM, t, p.x - p.vx * (e or 0), p.y - p.vy * (e or 0), z, round(turn(pitch) * 180, -32767, 32767), round(turn(p.yaw) * 180, -32767, 32767), round(turn(roll) * 180, -32767, 32767), round(p.steer * 100, -32767, 32767), round(p.rpm, 0, 65535), round(p.gas * 255, 0, 255), round(p.brake * 255, 0, 255), round(p.lamps, 0, 255), life.pack(o))
             if #c.open >= R.PER then seal(c) end end end
 end
 
@@ -59,8 +59,14 @@ function R.playing(now) -- is the replay on, and do we have cars for it?
 end
 function R.any() return next(tape) ~= nil end -- main.lua keeps the cars (unseen) as long as they may be wanted for a replay: making one during a replay is asking for a crash
 -- hands: the functions of main.lua that place and hide a car: dress(c, now, turn, frame), away(c, gone), hurt(c, damage). The hidden bodies are left alone: moving them during a replay crashed the game.
+-- your own car runs as unevenly in the replay as it did in the race: the others go with it there too
+local mine
+local function beat(pc, dt)
+    local p = pc.Pawn; if not ok(p) then mine = nil; return 0 end; local l, v = p:K2_GetActorLocation(), p:GetVelocityCMS(); local o = mine; mine = { l.X, l.Y, v.X, v.Y, 0 }
+    if o and dt > 0 then mine[5] = M.beat(o[5], l.X - o[1], l.Y - o[2], (v.X + o[3]) / 2, (v.Y + o[4]) / 2, dt) elseif o then mine[5] = o[5] end; return mine[5]
+end
 function R.step(others, now, dt, pc, hands)
-    local m = manager(now); if not m then return end; cars = others; hide = hands.away; fresh = fresh + 1; dt = math.min(dt, 0.1); local t, still = m:GetTime(), m:IsPaused(); local speed = still and 0 or m:GetTimeMultiplier() * (m:IsRewindMode() and -1 or 1); local eye = pc.PlayerCameraManager:GetCameraLocation()
+    local m = manager(now); if not m then return end; cars = others; hide = hands.away; fresh = fresh + 1; dt = math.min(dt, 0.1); local t, still = m:GetTime(), m:IsPaused(); local speed = still and 0 or m:GetTimeMultiplier() * (m:IsRewindMode() and -1 or 1); local eye = pc.PlayerCameraManager:GetCameraLocation(); if speed >= 0 and speed <= 2 then local good, e = pcall(beat, pc, dt * speed); if good then t = t + e end else mine = nil end
     for id, c in pairs(tape) do
         local o = others[id]; if o and o.car ~= c.car then o = nil end; local s = pose(c, t, speed)
         if o and ok(o.actor) and o.pivot then if not o.taped then o.taped = true; o.motion = M.new(); o.damage = nil end; o.name = c.name; o.slot = c.slot; o.heard = now

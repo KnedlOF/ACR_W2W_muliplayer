@@ -11,6 +11,7 @@ texlua tests\tags.lua "game/ACR W2W/Scripts" || exit /b 1
 texlua tests\dust.lua "game/ACR W2W/Scripts" || exit /b 1
 texlua tests\names.lua "game/ACR W2W/Scripts" || exit /b 1
 texlua tests\laps.lua "game/ACR W2W/Scripts" || exit /b 1
+texlua tests\course.lua "game/ACR W2W/Scripts" || exit /b 1
 texlua tests\contact.lua "game/ACR W2W/Scripts" || exit /b 1
 if not exist build\empty mkdir build\empty
 texlua tests\menu.lua "game/ACR W2W/Scripts" build/empty/ || exit /b 1

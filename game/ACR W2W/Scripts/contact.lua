@@ -113,10 +113,10 @@ function C.step(pawn, n, others, now, dt, off)
     if off then own.calm = now; own.spin = 0 end; if own.calm and (now - own.calm > 0.6 or now < own.calm) then own.calm = nil end; local calm = own.calm ~= nil; if dt <= 0 or math.abs(n.pitch) > 80 then return end
     own.late = own.late + (own.spin - own.late) * math.min(1, dt * 20); A.x = n.x; A.y = n.y; A.yaw = n.yaw; A.vx = n.vx; A.vy = n.vy; A.w = math.rad(n.yr + own.spin - own.late); A.b = own.b; local vx, vy, turning = A.vx, A.vy, A.w; local rubs, rx, ry
     for _, c in pairs(others) do local o = c.motion; if c.pivot and c.pos and not c.gone and o and o.last and math.abs(c.pos.X - n.x) < C.NEAR and math.abs(c.pos.Y - n.y) < C.NEAR and math.abs(c.pos.Z - n.z) < C.HIGH * 2 then
-            local p = M.at(o, now); if p and math.abs(p.x - o.side[1] - n.x) + math.abs(p.y - o.side[2] - n.y) < 900 and math.abs(p.z - n.z) < C.HIGH and math.abs(p.vx) < 12000 and math.abs(p.vy) < 12000 then
+            local at = n.at or now; local p = M.at(o, at); if p and math.abs(p.x - o.side[1] - n.x) + math.abs(p.y - o.side[2] - n.y) < 900 and math.abs(p.z - n.z) < C.HIGH and math.abs(p.vx) < 12000 and math.abs(p.vy) < 12000 then
                 if c.body_of ~= c.actor then c.body_of = c.actor; c.body = body(c.actor) end; local k = pairs_of[c]; if not k then k = {}; pairs_of[c] = k end
                 B.x = p.x - o.side[1]; B.y = p.y - o.side[2]; B.yaw = p.yaw; B.vx = p.vx; B.vy = p.vy; B.w = math.rad(clamp(p.yr, -400, 400)); B.b = c.body
-                local hard, x, y, nx, ny, touching = C.pair(A, B, o, k, now, dt, calm); if touching then rubs = math.max(rubs or 0, math.abs((B.vx - A.vx) * -ny + (B.vy - A.vy) * nx)); rx = x; ry = y end
+                local hard, x, y, nx, ny, touching = C.pair(A, B, o, k, at, dt, calm); if touching then rubs = math.max(rubs or 0, math.abs((B.vx - A.vx) * -ny + (B.vy - A.vy) * nx)); rx = x; ry = y end
                 if hard and hard > 60 then careful(C.bang, pawn, A, x, y, hard, now); if hard > 200 then careful(C.dent, pawn, A, x, y, nx, ny, hard) end end
             else o.side[1] = 0; o.side[2] = 0 end
         elseif o and o.side and (o.side[1] ~= 0 or o.side[2] ~= 0) then o.side[1] = 0; o.side[2] = 0 end end

@@ -5,33 +5,38 @@ local D = { FAR = 15000, NEAR = 2500, thin = false } -- cm: as far as there is a
 local function ok(o) return o ~= nil and o:IsValid() end
 local lib, class, none = StaticFindObject("/Script/Niagara.Default__NiagaraFunctionLibrary"), StaticFindObject("/Script/Niagara.NiagaraComponent"), FName("None")
 local SPIN, MAIN, SIDE, RADIUS, TYRE, OVER, BRAKE, SIGN, REAR = FName("WheelAngularSpeed"), FName("MainIntensity"), FName("LateralIntensity"), FName("TireRadius"), FName("WSTirePosition"), FName("SpinIntensity"), FName("BrakeIntensity"), FName("SpeedSign"), FName("IsRearWheel")
+local WAY = FName("DirectionMultiplier") -- the game's wheels on the right have another one than those on the left, and only with it does the dusty gravel make its big cloud
 local CABIN = FName("CockpitSphereCenterWS") -- nothing flies through the car
 local ROOM, AHEAD = FName("CockpitSphereRadius"), FName("ComponentToCar")
 local SMOKE, SPARKS, SPLASH, WIDTH = FName("Intensity"), FName("Sparks"), FName("SplashIntensity"), FName("TireHalfWidth")
 -- The game's effects for wheels, by number: that is how they travel. Tarmac has none while the tyres roll, smoke when they slip.
-local KINDS = { "WheelSmoke/NS_WheelSkidSmoke", "WheelWater/NS_WheelWater", "WheelSnow/NS_WheelAsphaltSnow", "WheelGrass/NS_WheelGrass", "WheelGrass/NS_WheelGrass_Wet", "WheelHardFineGravel/NS_WheelHardFineGravelDry", "WheelHardFineGravel/NS_WheelHardFineGravelWet", "WheelSnow/NS_WheelGravelSnow", "WheelSnow/NS_WheelSnow" }
-local NUMBER = {}; for i, k in ipairs(KINDS) do NUMBER[k:match("[^/]+$")] = i end; local SNOW = { [3] = true, [8] = true, [9] = true }; local TARMAC, WATER = 1, 2
+local KINDS = { "WheelSmoke/NS_WheelSkidSmoke", "WheelWater/NS_WheelWater", "WheelSnow/NS_WheelAsphaltSnow", "WheelGrass/NS_WheelGrass", "WheelGrass/NS_WheelGrass_Wet", "WheelHardFineGravel/NS_WheelHardFineGravelDry", "WheelHardFineGravel/NS_WheelHardFineGravelWet", "WheelSnow/NS_WheelGravelSnow", "WheelSnow/NS_WheelSnow", "WheelDustyGravel/NS_WheelDustyGravelDry", "WheelDustyGravel/NS_WheelDustyGravelWet" } -- the last two: Greece, where the same gravel is dusty. 15 at most
+D.MANY = #KINDS; local NUMBER = {}; for i, k in ipairs(KINDS) do NUMBER[k:match("[^/]+$")] = i end; local SNOW = { [3] = true, [8] = true, [9] = true }; local TARMAC, WATER = 1, 2
 local COLOURS = { "MinColor", "MaxColor", "SmokeMinColor", "SmokeMaxColor", "DebrisMinColor", "DebrisMaxColor" }
 local DEEP, BANK = FName("Particles_IsDeepSnow"), FName("Particles_InSnowbank") -- each wheel for itself: everybody says it of their own car. Yours for all of them made everybody plough through deep snow, in the whole replay even
 local GROUND = { "WetnessAttenuation", "FreezeAttenuation", "FreezeIntensity", "WetLevel", "PuddlesDirtPercentage" } -- how the road is where you are
-local CLOUD = { SnowCloud = true, SnowCloudTrail = true, DirtSmoke001 = true, WaterCloud = true }
+local CLOUD = { CloudTrail = true, SnowCloud = true, SnowCloudTrail = true, DirtSmoke001 = true, WaterCloud = true }
 local mine, mine_of, look_at = {}, nil, 0; local types = {} -- types: by number { o = the effect, clouds, paint, road }. The colours are the effect's own; where a stage has others, your own wheels show them
 local function clamp(v, a, b) return v < a and a or v > b and b or v end
 
 local function floats(p, n, many) -- a number the game has given an effect
     for i = 1, #p.SortedParameterOffsets do local v = p.SortedParameterOffsets[i]; if v.Name:ToString() == "User." .. n then local from, bytes = v.Offset, p.ParameterData; if from + many * 4 > #bytes then return end; local b = {}; for k = 1, many * 4 do b[k] = string.char(bytes[from + k] & 255) end; return string.unpack("<" .. ("f"):rep(many), table.concat(b)) end end
 end
-local function number(o) local id = o:GetAddress(); local k = types[id]; if k == nil then k = NUMBER[o:GetFName():ToString()] or false; types[id] = k end; return k end -- which of the game's effects this is
+local dusty = false -- this stage has the dusty kind of gravel: the material under the wheels doesn't tell, your own car's effects do
+local function like(n) -- an effect this mod doesn't know, as a stage from a mod may bring it: the nearest of the game's own
+    local wet = n:find("Wet") or n:find("Mud"); if n:find("Snow") or n:find("Ice") then return 9 elseif n:find("Grass") then return wet and 5 or 4 elseif n:find("Gravel") or n:find("Dirt") or n:find("Sand") or n:find("Dust") or n:find("Mud") then return n:find("Dust") and (wet and 11 or 10) or wet and 7 or 6 elseif n:find("Water") then return 2 elseif n:find("Smoke") or n:find("Skid") then return 1 end; return false
+end
+local function number(o) local id = o:GetAddress(); local k = types[id]; if k == nil then local n = o:GetFName():ToString(); k = NUMBER[n] or n:find("^NS_Wheel") and like(n) or false; types[id] = k end; if k == 10 or k == 11 then dusty = true end; return k end -- which of the game's effects this is
 local function kind_of(i) -- by number: ready to use, or nil when the game hasn't got it here
-    local t = types[i]; if t and ok(t.o) then return t end; if t and t.missing then return end; local path = "/Game/Effects/Vehicles/" .. KINDS[i] .. "." .. KINDS[i]:match("[^/]+$"); local o = StaticFindObject(path); if not ok(o) then types[i] = { missing = true }; return end
+    local t = types[i]; if t and ok(t.o) then return t end; if t and t.missing and os.clock() < t.missing then return end; local path = "/Game/Effects/Vehicles/" .. KINDS[i] .. "." .. KINDS[i]:match("[^/]+$"); local o = StaticFindObject(path); if not ok(o) then pcall(LoadAsset, path); o = StaticFindObject(path) end; if not ok(o) then types[i] = { missing = os.clock() + 20 }; return end
     t = { o = o, clouds = {}, paint = {}, road = {}, turn = 1 }; for k = 1, #o.EmitterHandles do local h = o.EmitterHandles[k]; local n = h.Name:ToString(); if CLOUD[n] and h.bIsEnabled then t.clouds[#t.clouds + 1] = FName(n) end end; types[i] = t; types[o:GetAddress()] = i; return t
 end
 local function my_wheels(pawn)
-    local id = pawn:GetFullName(); if mine_of == id then return end; mine_of = id; mine = {}; local root = pawn:K2_GetRootComponent():GetFName():ToString()
+    local id = pawn:GetFullName(); if mine_of == id then return end; mine_of = id; mine = {}; dusty = false; local root = pawn:K2_GetRootComponent():GetFName():ToString()
     for _, e in ipairs(pawn:K2_GetComponentsByClass(class)) do local o = e.get and e:get() or e; local up = o.AttachParent; if ok(up) and up:GetFName():ToString() == root then mine[#mine + 1] = o end end
 end
 function D.look(pawn, now) -- twice a second, one wheel's effect: the colours of this stage and how wet it is
-    if now < look_at and look_at - now < 2 then return end; look_at = now + 0.5; my_wheels(pawn); D.turn = (D.turn or 0) + 1
+    if now < look_at and look_at - now < 2 then return end; look_at = now + 0.5; my_wheels(pawn); D.turn = (D.turn or 0) + 1; if not dusty then for _, o in ipairs(mine) do if ok(o) and ok(o.Asset) then number(o.Asset) end end end -- also those that wait for their ground
     for n = 1, #mine do local o = mine[(D.turn + n) % #mine + 1]; if ok(o) and o:IsActive() and ok(o.Asset) then local i = number(o.Asset); local t = i and kind_of(i); if t then
                 local p = o.OverrideParameters; if not t.seen then t.seen = true; t.paint = {}; for _, k in ipairs(COLOURS) do local r, g, u, a = floats(p, k, 4); if r then t.paint[#t.paint + 1] = { FName(k), { R = r, G = g, B = u, A = a } } end end end
                 t.road = {}; for _, k in ipairs(GROUND) do local v = floats(p, k, 1); if v then t.road[#t.road + 1] = { FName(k), v } end end; t.turn = t.turn + 1; return end end end
@@ -60,7 +65,7 @@ local function road_is(what, now) -- how wet and how frozen the game says such a
 end
 function D.ground(name, now) -- name of the game's material, such as PM_SurfaceGravelFine: { number, number of the second one }
     local n = name or ""; if n:find("Snow") or n:find("Ice") then return 9 end; if n:find("Grass") then local wet, cold = road_is("HardFineGravel", now); return cold > 0.475 and 3 or wet > 0.25 and 5 or 4 end
-    if n:find("Gravel") or n:find("Sand") or n:find("Dirt") or n:find("Mud") then local wet, cold = road_is("HardFineGravel", now); return cold > 0.475 and 8 or wet > 0.25 and 7 or 6 end
+    if n:find("Gravel") or n:find("Sand") or n:find("Dirt") or n:find("Mud") then local wet, cold = road_is("HardFineGravel", now); return cold > 0.475 and 8 or wet > 0.25 and (dusty and 11 or 7) or dusty and 10 or 6 end
     local wet, cold = road_is("Tarmac", now); if cold > 0.475 then return 3 end; return TARMAC, wet > 0.4 and WATER or nil
 end
 
@@ -85,8 +90,8 @@ end
 function D.sits(x, y, z) return { XPlane = { X = 0, Y = -1, Z = 0, W = 0 }, YPlane = { X = 1, Y = 0, Z = 0, W = 0 }, ZPlane = { X = 0, Y = 0, Z = 1, W = 0 }, WPlane = { X = x, Y = y, Z = z, W = 1 } } end
 local function hub(f) local l = f.o:K2_GetComponentLocation(); return { X = l.X, Y = l.Y, Z = l.Z + f.r - 1.5 } end -- the middle of the wheel, the effect itself is on the ground
 
-function D.follow(c, p) -- every picture close by: a flake starts where the wheel is now
-    if not c.dust or c.dust.of ~= c.actor then return end; for _, f in ipairs(c.dust) do if f.on and ok(f.o) then f.o:SetVariablePosition(TYRE, hub(f)) end end
+function D.follow(c, p) -- whenever the car moves, near or far: a flake starts where the wheel is now, and so does the big cloud. Left behind, it rose where the car had started
+    if not c.dust or c.dust.of ~= c.actor then return end; local far = c.far >= 3000 and { X = p.x, Y = p.y, Z = p.z + 22 }; for _, f in ipairs(c.dust) do if f.on and ok(f.o) then f.o:SetVariablePosition(TYRE, hub(f)); if far then f.o:SetVariablePosition(CABIN, far) end end end -- closer than that D.guard says where the cabin is
 end
 
 -- A car's snow goes around its own body, but knows nothing of the others and flew right through the car behind it. The game has a ball no flake gets into, meant for the car's own cabin.
@@ -106,13 +111,17 @@ end
 local function start(c, w, n)
     local t = kind_of(n); if not t then return end; local q = w[6]; local o = lib:SpawnSystemAttached(t.o, c.pivot, none, { X = q[1], Y = q[2], Z = q[3] - q[4] }, { Pitch = 0, Yaw = -90, Roll = 0 }, 0, false, false, 0, false); if not ok(o) then return end
     o:SetTranslucencySortDistanceOffset(-500); local f = { o = o, n = n, t = t, on = false, front = w[4], i = w[2] + 1, w = corner(q[1], q[2]), r = q[4] + 2, room = 145 }; c.dust[#c.dust + 1] = f
-    for _, x in ipairs(t.paint) do o:SetVariableLinearColor(x[1], x[2]) end; f.painted = t.seen; o:SetVariableFloat(RADIUS, f.r); o:SetVariableFloat(WIDTH, 11); o:SetVariableFloat(SPARKS, 0); o:SetVariableFloat(REAR, f.front and 0 or 1); o:SetVariableFloat(ROOM, 145); o:SetVariableMatrix(AHEAD, D.sits(q[1], q[2], q[3] - q[4])); return f -- sparks: a rim on the road. Left alone it is on
+    for _, x in ipairs(t.paint) do o:SetVariableLinearColor(x[1], x[2]) end; f.painted = t.seen; o:SetVariableFloat(RADIUS, f.r); o:SetVariableFloat(WIDTH, 11); o:SetVariableFloat(SPARKS, 0); o:SetVariableFloat(REAR, f.front and 0 or 1); o:SetVariableFloat(ROOM, 145); o:SetVariableVec3(WAY, { X = 1, Y = q[1] > 0 and 1 or -1, Z = 1 }); o:SetVariableMatrix(AHEAD, D.sits(q[1], q[2], q[3] - q[4])); return f -- sparks: a rim on the road. Left alone it is on
+end
+function D.trails(c) -- the big cloud behind a car on dusty gravel is as strong as the effect itself moves, from one picture to the next: a car moved only every second picture had none
+    if not c.dust then return false end; for _, f in ipairs(c.dust) do if f.on and (f.n == 10 or f.n == 11) then return true end end; return false
 end
 function D.wanted(c, i, w) -- the effects of wheel i, and how strong: what its own PC says, or what lies under it
     local v = c.live and c.live.under; if v then local k = corner(w[6][1], w[6][2]) + 1; return v[k], v[k + 4], v[k + 8], v[k + 12] end; local g = c.floor and c.floor[i]; if g then return g[1], g[2] or 0 end; return 0, 0
 end
+function D.under_me() local n = under:byte(1) & 15; return n > 0 and n or TARMAC end -- what your own front wheel drives on, where the ground can't be asked
 function D.guess(n, main, over, brake, slide) -- how strong, for a test driver: smoke only from tyres that slip, splashes by the speed
-    if n == TARMAC then local slip = math.max(over, brake); local v = slip > 0.15 and 0.3 * slip or math.abs(slide) > 0.12 and 0.5 * math.abs(slide) or 0; return v < 0.03 and 0 or v end; return (n == WATER or n == 5 or n == 7) and main * 0.6 or 0
+    if n == TARMAC then local slip = math.max(over, brake); local v = slip > 0.15 and 0.3 * slip or math.abs(slide) > 0.12 and 0.5 * math.abs(slide) or 0; return v < 0.03 and 0 or v end; return (n == WATER or n == 5 or n == 7 or n == 11) and main * 0.6 or 0
 end
 function D.show(c, p, far) -- c.wheels: { part, number, right, front, place }
     local hold = c.pace == 0; if c.dust and c.dust.of == c.actor and (c.dust.hold or false) ~= hold then c.dust.hold = hold; for _, f in ipairs(c.dust) do if ok(f.o) then f.o:SetPaused(hold) end end end; if hold then return end -- the replay is stopped: the snow hangs in the air
@@ -125,13 +134,13 @@ function D.show(c, p, far) -- c.wheels: { part, number, right, front, place }
             if not s1 then s1 = D.guess(n1, main, over, brake, slide); s2 = D.guess(n2, main, over, brake, slide); if n1 == TARMAC and s1 == 0 then n1 = 0 end end; local t = c.thrown or { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; c.thrown = t; local place = corner(q[1], q[2]) + 1; t[place] = n1; t[place + 4] = n2; t[place + 8] = s1; t[place + 12] = s2 -- for the replay
             if wheel[4] and not near then n1, n2 = 0, 0 end
             for k = 1, 2 do local n = k == 1 and n1 or n2; local power = k == 1 and s1 or s2;
-                if n > 0 then local f; for _, x in ipairs(c.dust) do if x.i == i and x.n == n then f = x end end; f = f or start(c, wheel, n)
+                if n > 0 then local f; for at, x in ipairs(c.dust) do if x.i == i and x.n == n then f = x; if x.thin and not D.thin then if ok(x.o) then x.o:Deactivate() end; table.remove(c.dust, at); f = nil; break end end end; f = f or start(c, wheel, n) -- a cloud once taken away never comes back in the same effect: a new one
                     if f and ok(f.o) then local o, t = f.o, f.t
                         if f.painted ~= t.seen then f.painted = t.seen; for _, x in ipairs(t.paint) do o:SetVariableLinearColor(x[1], x[2]) end end; if f.road ~= t.turn then f.road = t.turn; for _, x in ipairs(t.road) do o:SetVariableFloat(x[1], x[2]) end end
                         if SNOW[n] then local soft = (c.live and c.live.soft or 0) >> f.w & 17; if f.soft ~= soft then f.soft = soft; o:SetVariableFloat(DEEP, soft & 1); o:SetVariableFloat(BANK, soft >> 4) end end
-                        if f.thin ~= D.thin then f.thin = D.thin; for _, x in ipairs(t.clouds) do o:SetEmitterEnable(x, not D.thin) end end; local order = c.over or 2; if f.over ~= order then f.over = order; o:SetTranslucentSortPriority(order) end
+                        if f.on and f.thin ~= D.thin then f.thin = D.thin; if f.thin then for _, x in ipairs(t.clouds) do o:SetEmitterEnable(x, false) end end end; local order = c.over or 2; if f.over ~= order then f.over = order; o:SetTranslucentSortPriority(order) end
                         o:SetVariableFloat(SPIN, w); o:SetVariableFloat(OVER, over); o:SetVariableFloat(BRAKE, brake); o:SetVariableFloat(SIGN, w < 0 and -1 or 1); if n == TARMAC then o:SetVariableFloat(SMOKE, power) else o:SetVariableFloat(MAIN, main); o:SetVariableFloat(SIDE, slide); o:SetVariableFloat(SPLASH, power) end
-                        if not f.on then f.on = true; o:SetVariablePosition(TYRE, hub(f)); o:SetVariablePosition(CABIN, { X = p.x, Y = p.y, Z = p.z + 22 }); o:Activate(false) end end end end
+                        if not f.on then f.on = true; o:SetVariablePosition(TYRE, hub(f)); o:SetVariablePosition(CABIN, { X = p.x, Y = p.y, Z = p.z + 22 }); o:Activate(false); f.thin = D.thin; if f.thin then for _, x in ipairs(t.clouds) do o:SetEmitterEnable(x, false) end end end end end end -- a cloud can only be taken away once the effect runs
             for _, f in ipairs(c.dust) do if f.on and f.i == i and f.n ~= n1 and f.n ~= n2 then f.on = false; if ok(f.o) then f.o:Deactivate() end end end end end
 end
 return D

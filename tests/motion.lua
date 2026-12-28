@@ -17,4 +17,16 @@ end
 run("same house (5 ms)", 0.005, 0.003, 0, 2, 2); run("good internet (30 ms)", 0.03, 0.01, 0.005, 10, 8); run("usual internet (60 ms)", 0.06, 0.02, 0.02, 25, 15); run("bad internet (110 ms)", 0.11, 0.05, 0.05, 80, 40); run("dropouts of 0.4 s", 0.06, 0.02, 0.02, 60, 60, 0.4)
 do local o = M.new(); local a = truth(1); M.push(o, a, 1); M.at(o, 1); assert(M.at(o, 4.5) == nil, "a silent car goes away"); M.push(o, setmetatable({ seq = 9e6, t = 5, yaw = a.yaw + 359 }, { __index = a }), 5); assert(M.at(o, 5), "and comes back") end
 do local o = M.new(); local a = setmetatable({ yaw = 179, yr = 0, vx = 0, vy = 0, vz = 0, ax = 0, ay = 0, t = 1 }, { __index = truth(1) }); M.push(o, a, 1); M.at(o, 1); M.push(o, setmetatable({ seq = 9e6, yaw = -179, t = 1.01 }, { __index = a }), 1.01); local y = M.at(o, 1.03).yaw; assert(y < -178 and y > -182, "turns the short way round: " .. y) end
+do -- Beside each other: both PCs have a physics clock that runs unevenly against their pictures. What counts is how the other car moves as seen from yours
+    local function shake(mend) local e, mine, q, o, last = { 0, 0 }, {}, {}, M.new(), {}; local rnd = { 0, 0 }; local list = {}
+        for f = 60, 2400 do local now = f / 60
+            for i = 1, 2 do rnd[i] = rnd[i] * 0.7 + (math.random() - 0.5) * 0.008; local r = truth(now + rnd[i]); local l = last[i]; if l and mend then e[i] = M.beat(e[i], r.x - l.x, r.y - l.y, (r.vx + l.vx) / 2, (r.vy + l.vy) / 2, 1 / 60) end; last[i] = r; mine[i] = r end
+            local s = {}; for k, v in pairs(mine[2]) do s[k] = v end; s.x = s.x - s.vx * e[2]; s.y = s.y - s.vy * e[2]; s.yaw = s.yaw - s.yr * e[2]; s.t = now; s.seq = f; q[#q + 1] = { at = now + 0.03 + math.random() * 0.01, s = s }
+            for _, p in ipairs(q) do if not p.done and p.at <= now then p.done = true; M.push(o, p.s, now + e[1]) end end
+            local c = M.at(o, now + e[1]); if c and f > 120 then local x, y = c.x - mine[1].x, c.y - mine[1].y; local a, b = list[#list - 1], list[#list]; list[#list + 1] = { x, y, shake = a and math.sqrt((x - 2 * b[1] + a[1]) ^ 2 + (y - 2 * b[2] + a[2]) ^ 2) or 0 } end end
+        local t = {}; for _, v in ipairs(list) do t[#t + 1] = v.shake end; table.sort(t); return t[math.floor(#t / 2)], t[math.floor(#t * 0.99)] end
+    local a, b = shake(false); local c, d = shake(true); local good = c < 1 and d < 3 and c < a / 5; if not good then bad = bad + 1 end
+    print(string.format("%s beside each other: shakes %.1f cm per picture (at worst %.1f); without the beat %.1f (%.1f)", good and "ok  " or "FAIL", c, d, a, b))
+    assert(M.beat(0.01, 0, 0, 0, 0, 0.5) < 0.003, "a car that stands has the time of the picture"); assert(math.abs(M.beat(0, 5000, 0, 2000, 0, 0.016)) < 1e-9, "a restart is no beat")
+end
 os.exit(bad == 0 and 0 or 1)

@@ -1,6 +1,6 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.1. No game file is changed.
 
 The others' cars are the game's own cars: their springs work, they dive when braking and lean in bends, their wheels lock and spin, and they throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can hit each other:** a knock is shared between the two cars by weight and speed, with the sound and the damage that go with it, and nobody drives through anybody. Over the internet each of you sees a knock a little differently.
 
@@ -39,8 +39,8 @@ The host can also set, with the mouse or with the arrow keys and Enter:
 - **Starting order:** drag a player up or down in the list. Or choose **RESULT** (the last winner first) or **RANDOM**.
 - **Seconds between cars:** a slider. Start one after another. Everybody's time counts from their own start.
 - **Start by itself:** turn it off to start with F9 when you like.
-- **Less cloud behind cars**, for everybody: it takes away the cloud of snow or dust that hangs behind the others, so you see past them. Flying snow and stones stay.
-- **Laps**, 1 to 20, on a stage that goes round, such as Livigno. The row appears once you have picked such a stage. There the race ends at the line after the last lap: stop anywhere, there is no marshal.
+- **Dust clouds behind cars**, for everybody: **FULL** as in the game, or **LESS**, which takes away the cloud of snow or dust that hangs behind the others, so you see past them. Flying snow and stones stay.
+- **Laps**, 1 to 20, on every stage that goes round, such as Livigno, also on circuits from mods. The row appears once you have picked such a stage. Everybody starts on the grid before the line, not in the pits. The race ends at the line after the last lap: stop anywhere, there is no marshal. Who cuts a corner is found again where they come back to the road; who leaves out half a lap has to drive it again.
 
 Everybody starts every race with a whole car, also after a restart.
 
@@ -49,6 +49,8 @@ Everybody starts every race with a whole car, also after a restart.
 Everybody sets **Names over cars** for themselves: **SMART** as above, **ALWAYS** or **OFF**.
 
 It runs in the game's Free Practice, but only when you go there with **To the stage**: Free Practice from the game's own menu stays as it always was. It can't touch the leaderboards or the game's own online mode. The game's own start procedure and penalties are off while you are in a race of ours.
+
+**Stages from mods** work like the game's own: the host picks one, and everybody who has the mod too can join.
 
 ## Which address?
 
@@ -64,13 +66,13 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## If something is off
 
-- **"Not the same version":** everybody needs the same version of ACR W2W. 0.9 can't play together with any older one.
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.9.1 can't play together with 0.9 or any older one.
 - **It runs slower with others close by:** three more whole cars cost something. With three around you expect about a quarter less (88 down to 61-66 on our test PC, in Sweden).
 - **No Wheel to Wheel tile:** the zip is unpacked in the wrong place. `dwmapi.dll` must be next to `acr.exe`.
 - **A short hitch every second, even alone:** if you also use ACR Recce and moved its folder, open ACR Recce from the new place and put it in the game again.
 - **A short hitch when others come or go:** the game's physics sorts them in. It passes after a few seconds.
 - **"No answer from the host":** wrong address, or the host's firewall or router blocks the port.
-- **"You don't have the host's stage":** the stage belongs to content your game doesn't have. The host has to pick another one.
+- **"You don't have the host's stage":** the page says which one. Is it from a mod, such as Costa Brava, download and install that mod, then start the game again. Everybody needs the same version of it. The host sees who doesn't have the stage, and can pick another one or start without them.
 - **You don't see somebody:** they are on another stage, or not in Free Practice.
 - **Somebody's car is a Citroen Xsara and shouldn't be:** they drive a car from a mod. Everybody sees the standard livery of a car, not your own.
 - Don't use it together with the Recce mode of ACR Recce: pick the normal Free Practice.
