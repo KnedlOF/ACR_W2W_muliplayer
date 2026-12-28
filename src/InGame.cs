@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.9.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.3.0")]
 
 namespace W2W
 {

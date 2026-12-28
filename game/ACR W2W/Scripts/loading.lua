@@ -1,5 +1,5 @@
 -- The picture while a stage loads: one of our own, when the way there leads through our button. The game's loading screen stays as it is, only its picture is another.
-local L = {}; local COUNT, LOGO = 11, { [1] = true, [2] = true, [3] = true, [4] = true, [8] = true, [9] = true } -- LOGO: these have the game's name in them already
+local L = {}; local COUNT, LOGO = 14, { [1] = true, [2] = true, [3] = true, [6] = true, [8] = true, [10] = true, [12] = true, [13] = true } -- LOGO: these have the game's name in them already
 local U = require("UEHelpers"); local function ok(o) return o ~= nil and o:IsValid() end
 local widget, pic, nr, tries, last = nil, nil, nil, 0, nil
 local function choose() local n = math.random(1, COUNT - (last and 1 or 0)); if last and n >= last then n = n + 1 end; last = n; return n end -- never the same one twice in a row

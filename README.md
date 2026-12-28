@@ -1,6 +1,8 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.2. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.3. No game file is changed.
+
+**[Download](https://github.com/KnedlOF/ACR_W2W_muliplayer/releases/latest) · [YouTube](https://www.youtube.com/@KnedlOF) · [Discord](https://discord.com/invite/FfVAAgvqkJ) · [Leave a tip on Ko-fi](https://ko-fi.com/knedlof)**
 
 The others' cars are the game's own cars: their springs work, they dive when braking and lean in bends, their wheels lock and spin, and they throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can hit each other:** a knock is shared between the two cars by weight and speed, with the sound and the damage that go with it, and nobody drives through anybody. Over the internet each of you sees a knock a little differently.
 
@@ -8,9 +10,11 @@ What the game doesn't allow is a second driver at the pedals. So the others' car
 
 ## Install (everybody)
 
-Download [ACR_W2W.zip](https://github.com/KnedlOF/ACR_W2W_muliplayer/raw/main/ACR_W2W.zip), close the game, then pick one way:
+Download [ACR_W2W.zip](https://github.com/KnedlOF/ACR_W2W_muliplayer/releases/latest/download/ACR_W2W.zip), close the game, then pick one way:
 
 **With the installer:** unpack the zip anywhere and double-click `Install.bat`. It finds the game through Steam, adds the mod loader (UE4SS) if you have none, and leaves your other mods alone. If Windows warns about it, choose **More info > Run anyway**.
+
+**With ACR Launcher:** do not unpack the zip, drop it on the launcher's window and install **ACR W2W**. It adds the mod loader too if you have none.
 
 **By hand:** in Steam, right-click the game > **Manage > Browse local files**, open `acr\Binaries\Win64` and unpack the zip into that folder. `dwmapi.dll` ends up next to `acr.exe`. If you already have UE4SS, for example from ACR Recce, only take the folder `ue4ss\Mods\ACR W2W`.
 
@@ -66,7 +70,7 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## If something is off
 
-- **"Not the same version":** everybody needs the same version of ACR W2W. 0.9.2 and 0.9.1 can play together, but not with 0.9 or any older one.
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.9.1 and newer can play together, but not with 0.9 or any older one.
 - **It runs slower with others close by:** three more whole cars cost something. With three around you expect about a quarter less (88 down to 61-66 on our test PC, in Sweden).
 - **No Wheel to Wheel tile:** the zip is unpacked in the wrong place. `dwmapi.dll` must be next to `acr.exe`.
 - **A short hitch every second, even alone:** if you also use ACR Recce and moved its folder, open ACR Recce from the new place and put it in the game again.

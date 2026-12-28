@@ -1,0 +1,19 @@
+# Publishes the zip in this repository as a release when a version tag like v0.9.3 is pushed.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is the tag this version?
+        run: test "v$(tr -d '\r\n ' < version.txt)" = "$GITHUB_REF_NAME"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ACR_W2W.zip --title "ACR W2W ${GITHUB_REF_NAME#v}" --notes-file "docs/${GITHUB_REF_NAME}.md"
