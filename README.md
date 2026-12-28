@@ -2,7 +2,9 @@
 
 Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.3. No game file is changed.
 
-**[Download](https://github.com/KnedlOF/ACR_W2W_muliplayer/releases/latest) · [YouTube](https://www.youtube.com/@KnedlOF) · [Discord](https://discord.com/invite/FfVAAgvqkJ) · [Leave a tip on Ko-fi](https://ko-fi.com/knedlof)**
+**[Download the newest version](https://github.com/KnedlOF/ACR_W2W_muliplayer/releases/latest)**
+
+[![YouTube](https://img.shields.io/badge/YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@KnedlOF) [![Discord](https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/FfVAAgvqkJ) [![Ko-fi](https://img.shields.io/badge/Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/knedlof)
 
 The others' cars are the game's own cars: their springs work, they dive when braking and lean in bends, their wheels lock and spin, and they throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can hit each other:** a knock is shared between the two cars by weight and speed, with the sound and the damage that go with it, and nobody drives through anybody. Over the internet each of you sees a knock a little differently.
 
