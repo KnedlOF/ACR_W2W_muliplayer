@@ -42,6 +42,13 @@ function D.look(pawn, now) -- twice a second, one wheel's effect: the colours of
                 t.road = {}; for _, k in ipairs(GROUND) do local v = floats(p, k, 1); if v then t.road[#t.road + 1] = { FName(k), v } end end; t.turn = t.turn + 1; return end end end
 end
 
+-- LESS in the replay: your own car's cloud goes too. Its effects are the game's; what is taken away in one stays away until the next stage, where the car has new ones
+local cleared, clear_turn = {}, 0
+function D.clear(pawn) -- every picture of the replay
+    if not D.thin then return end; clear_turn = clear_turn + 1; local all = clear_turn % 30 == 1; if all then mine_of = nil end; my_wheels(pawn) -- now and then all of them again: the game may have made or restarted some
+    for i, o in ipairs(mine) do local id = false; if ok(o) and o:IsActive() and ok(o.Asset) then id = o.Asset:GetAddress(); if all or cleared[i] ~= id then local n = number(o.Asset); local t = n and kind_of(n); if t then for _, x in ipairs(t.clouds) do o:SetEmitterEnable(x, false) end end end end; cleared[i] = id end
+end
+
 -- What the others need to know of your wheels, ten times a second: which effects each of them has (two at most: smoke and water on a damp road), how strong the smoke and the splashes are,
 -- and which are in deep snow (1 2 4 8) or in the bank beside the road (16 32 64 128)
 local soft, soft_at, places = 0, 0, {}; local under = ("\0"):rep(8)

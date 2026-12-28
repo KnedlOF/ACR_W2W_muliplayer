@@ -1,6 +1,6 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.1. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.2. No game file is changed.
 
 The others' cars are the game's own cars: their springs work, they dive when braking and lean in bends, their wheels lock and spin, and they throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can hit each other:** a knock is shared between the two cars by weight and speed, with the sound and the damage that go with it, and nobody drives through anybody. Over the internet each of you sees a knock a little differently.
 
@@ -39,7 +39,7 @@ The host can also set, with the mouse or with the arrow keys and Enter:
 - **Starting order:** drag a player up or down in the list. Or choose **RESULT** (the last winner first) or **RANDOM**.
 - **Seconds between cars:** a slider. Start one after another. Everybody's time counts from their own start.
 - **Start by itself:** turn it off to start with F9 when you like.
-- **Dust clouds behind cars**, for everybody: **FULL** as in the game, or **LESS**, which takes away the cloud of snow or dust that hangs behind the others, so you see past them. Flying snow and stones stay.
+- **Dust clouds behind cars**, for everybody: **FULL** as in the game, or **LESS**, which takes away the cloud of snow or dust that hangs behind the others, so you see past them. In the replay your own car has none either. Flying snow and stones stay.
 - **Laps**, 1 to 20, on every stage that goes round, such as Livigno, also on circuits from mods. The row appears once you have picked such a stage. Everybody starts on the grid before the line, not in the pits. The race ends at the line after the last lap: stop anywhere, there is no marshal. Who cuts a corner is found again where they come back to the road; who leaves out half a lap has to drive it again.
 
 Everybody starts every race with a whole car, also after a restart.
@@ -66,7 +66,7 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## If something is off
 
-- **"Not the same version":** everybody needs the same version of ACR W2W. 0.9.1 can't play together with 0.9 or any older one.
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.9.2 and 0.9.1 can play together, but not with 0.9 or any older one.
 - **It runs slower with others close by:** three more whole cars cost something. With three around you expect about a quarter less (88 down to 61-66 on our test PC, in Sweden).
 - **No Wheel to Wheel tile:** the zip is unpacked in the wrong place. `dwmapi.dll` must be next to `acr.exe`.
 - **A short hitch every second, even alone:** if you also use ACR Recce and moved its folder, open ACR Recce from the new place and put it in the game again.
