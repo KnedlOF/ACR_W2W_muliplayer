@@ -9,3 +9,9 @@ D.order({ a, b, c }, eye, 0, { x = 50, y = 0, z = 0 }); assert(a.over == 2 and b
 local lead = { pos = { X = 0, Y = 0, Z = 0 }, p = { yaw = 0 } }; local near, far, front = { pos = { X = 0, Y = -900, Z = 0 } }, { pos = { X = 0, Y = -2500, Z = 0 } }, { pos = { X = 0, Y = 800, Z = 0 } }
 assert(D.behind(lead, { lead, far, front, near }) == near and D.behind(lead, { lead, front }) == nil and D.behind(lead, { lead, { pos = { X = 0, Y = -5000, Z = 0 } } }) == nil, "the snow keeps clear of the nearest car behind")
 print("ok   dust: as strong as the game's own")
+-- Which effect belongs under a test driver's wheel, and that what a player says of its wheels arrives, also through the replay.
+local function same(a, b, what) for i = 1, math.max(#a, #b) do assert(a[i] == b[i], what .. ": " .. tostring(a[i]) .. ", not " .. tostring(b[i])) end end
+same({ D.ground("PM_SurfaceTarmacSmooth", 10) }, { 1 }, "tarmac"); same({ D.ground("PM_SurfaceGravelFine", 10) }, { 6 }, "gravel"); same({ D.ground("PM_SurfaceGrass", 10) }, { 4 }, "grass"); same({ D.ground("PM_SurfaceSnowSweden", 10) }, { 9 }, "snow"); same({ D.ground(nil, 10) }, { 1 }, "unknown")
+assert(D.guess(1, 1, 0, 0, 0) == 0 and D.guess(1, 1, 1, 0, 0) > 0.2 and D.guess(7, 1, 0, 0, 0) > 0 and D.guess(6, 1, 0, 0, 0) == 0, "tarmac: nothing while the tyres roll, smoke when they slip; splashes only where it is wet")
+local L = require("life"); local c = { high = { 1, 2, 3, 4 }, turns = { 10, 20, 30, 40 }, state = {}, thrown = { 1, 9, 6, 0, 2, 0, 0, 0, 0.36, 1, 0, 0, 0.16, 0, 0, 0 } }; c.state.live = L.pack(c); assert(#c.state.live == 20); c.thrown = nil; local u = L.read(c).under
+for i, v in ipairs({ 1, 9, 6, 0, 2, 0, 0, 0, 0.36, 1, 0, 0, 0.16, 0, 0, 0 }) do assert(math.abs(u[i] - v) < 0.07, "wheel " .. i .. ": " .. u[i] .. ", not " .. v) end; print("ok   dust: every wheel its own effect")

@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("ACR W2W")]
-[assembly: System.Reflection.AssemblyVersion("0.8.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
 
 namespace W2W
 {
@@ -78,15 +78,70 @@ namespace W2W
         }
     }
 
+    /// <summary>Is there a newer version? One small file in the mod's own repository says so. Nothing about the player or the PC is sent, nothing is downloaded or installed; without an answer nobody hears of it.</summary>
+    public static class Update
+    {
+        public static string Ask(string url)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; /* TLS 1.2 */ var q = (HttpWebRequest)WebRequest.Create(url); q.Timeout = q.ReadWriteTimeout = 6000; q.AllowAutoRedirect = false; q.UserAgent = "version-check"; q.KeepAlive = false;
+                using (var r = (HttpWebResponse)q.GetResponse()) { if (r.StatusCode != HttpStatusCode.OK) return ""; using (var s = r.GetResponseStream()) { var b = new byte[64]; int n = 0, k; while (n < b.Length && (k = s.Read(b, n, b.Length - n)) > 0) n += k; if (n == b.Length) q.Abort(); return n == b.Length ? "" : Encoding.ASCII.GetString(b, 0, n); } }
+            }
+            catch (Exception) { return ""; } // offline, no such file, anything
+        }
+        /// <summary>1.2 or 1.2.3 as three numbers, or null for anything else.</summary>
+        static int[] Read(string s) { var p = (s ?? "").Trim().Split('.'); if (p.Length < 2 || p.Length > 4 || p.Any(x => x.Length < 1 || x.Length > 3 || x.Any(c => c < '0' || c > '9'))) return null; return p.Concat(new[] { "0", "0" }).Take(3).Select(int.Parse).ToArray(); }
+        public static string Newer(string said, string mine = null)
+        {
+            var a = Read(said); var b = Read(mine ?? typeof(Update).Assembly.GetName().Version.ToString()); if (a == null || b == null) return ""; for (int i = 0; i < 3; i++) if (a[i] != b[i]) return a[i] > b[i] ? a[0] + "." + a[1] + (a[2] > 0 ? "." + a[2] : "") : ""; return "";
+        }
+    }
+
+    /// <summary>What is pressed on a controller, for our page in the menu. The game's own menu takes these buttons for itself, so they are read here, past it. One byte in pad.bin: 1 up, 2 down, 4 left, 8 right (the cross or the left stick), 16 A, 32 B.
+    /// Only while the menu asks for it and the game is the window in front.</summary>
+    public class Pad
+    {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct State_ { public uint Packet; public ushort Buttons; public byte Lt, Rt; public short Lx, Ly, Rx, Ry; }
+        [System.Runtime.InteropServices.DllImport("xinput1_4.dll")] static extern uint XInputGetState(uint i, out State_ s);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        static readonly string[] Names = { "up", "down", "left", "right", "A", "B" }; volatile bool _stop; double _until; readonly double[] _next = new double[4]; readonly bool[] _there = new bool[4]; bool _none; int _test; double _testEnd; Thread _t; readonly object _lock = new object();
+        public void Want() { lock (_lock) _until = Clock.Ms + 20000; }
+        public void Press(string name, int ms) { var i = Array.IndexOf(Names, name); if (i >= 0) lock (_lock) { _test = 1 << i; _testEnd = Clock.Ms + Math.Max(20, Math.Min(5000, ms)); } }
+        public static int Bits(ushort b, short x, short y) { return ((b & 1) != 0 || y > 18000 ? 1 : 0) | ((b & 2) != 0 || y < -18000 ? 2 : 0) | ((b & 4) != 0 || x < -18000 ? 4 : 0) | ((b & 8) != 0 || x > 18000 ? 8 : 0) | ((b & 0x1000) != 0 ? 16 : 0) | ((b & 0x2000) != 0 ? 32 : 0); }
+        int Real()
+        {
+            if (_none) return 0; uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); if (pid != (uint)System.Diagnostics.Process.GetCurrentProcess().Id) return 0; int r = 0;
+            for (uint i = 0; i < 4; i++) { if (!_there[i] && Clock.Ms < _next[i]) continue; State_ s; _there[i] = XInputGetState(i, out s) == 0; if (_there[i]) r |= Bits(s.Buttons, s.Lx, s.Ly); else _next[i] = Clock.Ms + 3000 + i * 200; } // asking for one that isn't there takes long
+            return r;
+        }
+        public void Start(string dir)
+        {
+            _stop = false; _t = Safe.Thread(() =>
+            {
+                using (var f = new FileStream(Path.Combine(dir, "pad.bin"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 1))
+                {
+                    int was = -1; while (!_stop)
+                    {
+                        bool on; int now = 0; lock (_lock) { on = Clock.Ms < _until; if (Clock.Ms < _testEnd) { now = _test; on = true; } } if (on) try { now |= Real(); } catch (Exception) { _none = true; } // no XInput on this PC
+                        if (now != was) { was = now; f.Position = 0; f.WriteByte((byte)now); f.Flush(); } Thread.Sleep(on ? 8 : 100);
+                    }
+                }
+            });
+        }
+        public void Stop() { _stop = true; if (_t != null) _t.Join(500); }
+    }
+
     public static class InGame
     {
-        static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = "", _found = "", _at = ""; static int _bots; static bool _public; static bool _connecting, _started;
+        static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = "", _found = "", _at = ""; static int _bots; static bool _public; static bool _connecting, _started; static readonly Pad _pad = new Pad(); static volatile string _new = ""; public static string News = "https://raw.githubusercontent.com/KnedlOF/ACR_W2W_muliplayer/main/version.txt"; /* "": don't ask */
         public static void Start(string net)
         {
             if (_started) return; _started = true; _dir = Path.GetFullPath(Path.Combine(net, "..", "link")); Directory.CreateDirectory(_dir); foreach (var f in new[] { "cmd.txt", "cmd.tmp", "ui.txt" }) File.Delete(Path.Combine(_dir, f));
-            _b = new Bridge(_dir); AppDomain.CurrentDomain.ProcessExit += (o, e) => { var s = _s; if (s != null) { s.Client.Goodbye(); if (s.Server != null) s.Server.Goodbye(); } }; Safe.Thread(Run);
+            _b = new Bridge(_dir); _pad.Start(_dir); if (News != "") Safe.Thread(() => _new = Update.Newer(Update.Ask(News))); AppDomain.CurrentDomain.ProcessExit += (o, e) => { var s = _s; if (s != null) { s.Client.Goodbye(); if (s.Server != null) s.Server.Goodbye(); } }; Safe.Thread(Run);
         }
-        public static void Stop() { End(); _b.Dispose(); _started = false; }
+        public static void Stop() { End(); _pad.Stop(); _b.Dispose(); _started = false; }
         static void Run()
         {
             double next = 0;
@@ -105,7 +160,7 @@ namespace W2W
         static void End() { var s = _s; _s = null; _bots = 0; _public = false; if (s != null) s.Dispose(); }
         static void Do(string[] a)
         {
-            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note" && a[0] != "stage") _said = "";
+            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note" && a[0] != "stage" && a[0] != "go" && a[0] != "pad" && a[0] != "thin") _said = "";
             switch (a[0])
             {
                 case "host": if (_s == null) Host(at(1)); break;
@@ -116,7 +171,12 @@ namespace W2W
                 case "order": if (v != null) v.Order = Math.Max(0, Math.Min(2, n)); break;
                 case "up": if (v != null) v.Up(n); break;
                 case "place": { int to; if (v != null && int.TryParse(at(2), out to)) v.Place(n, to); } break;
-                case "stage": if (v != null) v.Pick(at(1)); break;
+                case "stage": if (v != null) v.Pick(at(1), at(2)); break;
+                case "go": if (v != null) v.Go(); break; // the host is on the way to the stage
+                case "thin": if (v != null) v.Thin = n == 1; break;
+                case "laps": if (v != null) v.Laps = Lobby.Lap(n); break;
+                case "pad": _pad.Want(); break; // the menu can use a controller now; it asks again every few seconds
+                case "press": { int ms; if (!int.TryParse(at(2), out ms)) ms = 120; _pad.Press(at(1), ms); } break; // as if a button on a controller was pressed, for trying it out without one
                 case "copy": if (v != null) { Clip(_public && v.Public.Contains(".") ? _invite.Replace("ACR W2W " + v.Code + " ", "ACR W2W " + v.Code + " " + v.Public + ",") : _invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
                 case "auto": if (v != null) v.Auto = n == 1; break;
                 case "gap": if (v != null) v.Gap = Math.Max(0, Math.Min(120, n)); break;
@@ -156,11 +216,11 @@ namespace W2W
         static string One(string s) { return s.Replace("|", " ").Replace("\r", "").Replace("\n", " "); }
         static void Show()
         {
-            var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\n" + (_found == "" ? "" : "found|" + _found + "\n"));
+            var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\n" + (_found == "" ? "" : "found|" + _found + "\n") + (_new == "" ? "" : "new|" + _new + "\n"));
             if (s != null)
             {
                 var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby || s.Client.Lost ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\norder|" + v.Order + "\npub|" + (_public ? v.Public : "") + "\nport|" + v.Port + "\nbots|" + _bots + "\n");
-                foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "|" + p.Id + "\n"); if (l.Stage != "") t.Append("stage|" + l.Stage + "\n");
+                foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "|" + p.Id + "\n"); if (l.Stage != "") t.Append("stage|" + l.Stage + "\n"); if (l.Weather != "") t.Append("weather|" + l.Weather + "\n"); if (l.Seq != 0) t.Append("ready|" + (l.Ready ? 1 : 0) + "\nthin|" + (l.Thin ? 1 : 0) + "\nlaps|" + l.Laps + "\n");
             }
             t.Append("end\n"); var x = t.ToString(); if (x == _last) return; File.WriteAllText(Path.Combine(_dir, "ui.txt"), x, new UTF8Encoding(false)); _last = x;
         }

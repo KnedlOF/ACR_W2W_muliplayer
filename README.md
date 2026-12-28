@@ -1,8 +1,8 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.8.2. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9. No game file is changed.
 
-The others' cars are the game's own cars: their springs work, they dive when braking and lean in bends, their wheels lock and spin, and they throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can lean on each other:** cars push each other away softly instead of being thrown around. Over the internet each of you sees a knock a little differently.
+The others' cars are the game's own cars: their springs work, they dive when braking and lean in bends, their wheels lock and spin, and they throw up snow, dust and mud. You see their headlights, brake lights and flames from the exhaust, and they knock over cones, signs and poles. **You can hit each other:** a knock is shared between the two cars by weight and speed, with the sound and the damage that go with it, and nobody drives through anybody. Over the internet each of you sees a knock a little differently.
 
 What the game doesn't allow is a second driver at the pedals. So the others' cars are shown where they really are instead of being driven on your PC, and their driver's hands don't move. You hear the car nearest to you in full (engine, exhaust, turbo, gearbox and tyres), the next one's engine and exhaust, and only the engine of the third: more at once makes the game's sound crackle. Damage is shown on everybody's car: doors, bonnets and bumpers that hang or are gone. Dents are only seen on your own car.
 
@@ -21,10 +21,10 @@ To remove it, close the game and open `Uninstall.bat`, or delete `ue4ss\Mods\ACR
 ## Race
 
 1. In the game: **Multiplayer > Wheel to Wheel**.
-2. **The host** presses **Host a race**. The page then shows an **IP address** and a **code**: tell the others both. The address is covered, so nobody sees it on a stream; click it to show it. If Windows asks about the firewall, allow it.
+2. **The host** presses **Host a race**. The page then shows an **IP address** and a **code**: tell the others both. Both are covered, so nobody sees them on a stream; click to show them. If Windows asks about the firewall, allow it.
 3. **The others** press **Join a race**, type the IP address and the code, and press **Join**.
    Shorter: the host presses **Copy the invitation** and sends that line. Whoever copies it before opening **Join a race** finds both fields filled in.
-4. **The host** presses **To the stage** and picks the stage. The others press it too and get the host's stage by themselves; only the car is theirs to choose.
+4. **The host** presses **To the stage** and picks the stage, the weather and the time of day. Only when the host has started the stage can the others press it too. They get the same stage, weather and time; only the car is theirs to choose.
 5. When all are on the stage the race starts by itself: you are put on the grid, the engine is started and the car is locked until GO, as at the start of a normal stage.
 6. While you drive, the **PLAYERS** board shows the order, how far away everybody is and the time of their last sector. A small mark in the player's colour floats over each car; the name joins it for a few seconds when a car comes into view or you change places, and close by there is nothing in the way at all.
 7. After the finish drive on to the **marshal** and stop there, as in any rally. The leaderboard then shows everybody's times and sectors, and fills up as the others come in.
@@ -39,10 +39,14 @@ The host can also set, with the mouse or with the arrow keys and Enter:
 - **Starting order:** drag a player up or down in the list. Or choose **RESULT** (the last winner first) or **RANDOM**.
 - **Seconds between cars:** a slider. Start one after another. Everybody's time counts from their own start.
 - **Start by itself:** turn it off to start with F9 when you like.
+- **Less cloud behind cars**, for everybody: it takes away the cloud of snow or dust that hangs behind the others, so you see past them. Flying snow and stones stay.
+- **Laps**, 1 to 20, on a stage that goes round, such as Livigno. The row appears once you have picked such a stage. There the race ends at the line after the last lap: stop anywhere, there is no marshal.
+
+Everybody starts every race with a whole car, also after a restart.
+
+**With a controller:** the d-pad or the left stick moves and changes values, A presses, B goes back. An address can only be typed on a keyboard, but **Paste an invitation** works.
 
 Everybody sets **Names over cars** for themselves: **SMART** as above, **ALWAYS** or **OFF**.
-
-**Less cloud behind cars** is also yours alone: it takes away the cloud of snow or dust that hangs behind the others, so you see past them. Flying snow and stones stay.
 
 It runs in the game's Free Practice, but only when you go there with **To the stage**: Free Practice from the game's own menu stays as it always was. It can't touch the leaderboards or the game's own online mode. The game's own start procedure and penalties are off while you are in a race of ours.
 
@@ -60,7 +64,7 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 
 ## If something is off
 
-- **"Not the same version":** everybody needs the same version of ACR W2W. 0.8, 0.8.1 and 0.8.2 can play together, but not with any older one.
+- **"Not the same version":** everybody needs the same version of ACR W2W. 0.9 can't play together with any older one.
 - **It runs slower with others close by:** three more whole cars cost something. With three around you expect about a quarter less (88 down to 61-66 on our test PC, in Sweden).
 - **No Wheel to Wheel tile:** the zip is unpacked in the wrong place. `dwmapi.dll` must be next to `acr.exe`.
 - **A short hitch every second, even alone:** if you also use ACR Recce and moved its folder, open ACR Recce from the new place and put it in the game again.
@@ -70,6 +74,10 @@ Host a race and set **Test drivers** to 1, 2 or 3.
 - **You don't see somebody:** they are on another stage, or not in Free Practice.
 - **Somebody's car is a Citroen Xsara and shouldn't be:** they drive a car from a mod. Everybody sees the standard livery of a car, not your own.
 - Don't use it together with the Recce mode of ACR Recce: pick the normal Free Practice.
+
+## Is there a newer version?
+
+The Wheel to Wheel page tells you. For that the mod reads one small file from this page on GitHub each time the game starts. It sends nothing about you, and it downloads and installs nothing by itself.
 
 ## For developers
 

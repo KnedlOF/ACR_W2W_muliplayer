@@ -1,17 +1,17 @@
 -- What makes the others' cars look and sound alive: springs, wheels that lock and spin, flames from the exhaust, turbo, gearbox and tyres.
--- A real player's PC says how its wheels stand and turn (`mine`, 12 bytes with every place); a test driver's car gets springs of its own here.
+-- A real player's PC says how its wheels stand and turn (`mine`, 20 bytes with every place); a test driver's car gets springs of its own here.
 local L = {}
 local function ok(o) return o ~= nil and o:IsValid() end
 local Snd = StaticFindObject("/Script/FMODStudio.Default__FMODBlueprintStatics"); local NONE = FName("None"); local PI = math.pi
 local function name(s) return setmetatable({}, { __index = function(t, k) local n = FName(k); rawset(t, k, n); return n end }) end; local N = name()
 local function clamp(v, a, b) return v < a and a or v > b and b or v end
-local NOTHING = ("\0"):rep(12); L.NOTHING = NOTHING
+local NOTHING = ("\0"):rep(20); L.NOTHING = NOTHING
 
 -- ---------------------------------------------------------------- your own car, for the others
--- 4 bytes: how high each wheel stands, quarter centimetres; 4: how fast it turns, 2 rad/s; 1: gear (0 neutral, 1-6, 7 reverse), 8 flames, 16 handbrake. The rest is free
+-- 4 bytes: how high each wheel stands, quarter centimetres; 4: how fast it turns, 2 rad/s; 1: gear (0 neutral, 1-6, 7 reverse), 8 flames, 16 handbrake; then the snow, and 8 bytes for what each wheel throws up (dust.lua). Two are free
 local was = {}
 local function gear_of(pawn) local g = pawn:GetGear():ToString(); return g == "R" and 7 or math.min(6, tonumber(g) or 0) end
-function L.mine(pawn, n, now, soft) -- also gives where the front wheel's axle points
+function L.mine(pawn, n, now, soft, under) -- also gives where the front wheel's axle points
     local v = n.vx * math.cos(math.rad(n.yaw + 90)) + n.vy * math.sin(math.rad(n.yaw + 90)); local dt = now - (was.t or 0); local fresh = dt <= 0 or dt > 0.1; local high, fast, steer = {}, {}, 0
     for i = 0, 3 do local t = pawn:GetLocalWheelTransform(i); local q, z = t.Rotation, t.Translation.Z; local x, y, s, w = q.X, q.Y, q.Z, q.W; local a = 2 * math.atan(x, w); if x * x + w * w < 0.5 then a = 2 * math.atan(-y, s) end -- the wheels on the right can be the other way round
         high[i + 1] = clamp(math.floor(z * 4 + 0.5), 1, 255); local turn = 0
@@ -20,15 +20,16 @@ function L.mine(pawn, n, now, soft) -- also gives where the front wheel's axle p
     was.t = now; local b = gear_of(pawn)
     local id = pawn:GetFullName(); if was.id ~= id or not ok(was.pipe) then was.id = id; was.pipe = nil; local p = pawn.ExhaustParticles; if ok(p) and #p.BackfireParticleComponents > 0 then was.pipe = p.BackfireParticleComponents[1] end end
     if ok(was.pipe) and was.pipe:IsActive() then b = b + 8 end; pcall(function() if pawn:GetHandBrake() > 0.3 then b = b + 16 end end)
-    return string.pack("<BBBBbbbbBBBB", high[1], high[2], high[3], high[4], fast[1], fast[2], fast[3], fast[4], b, soft or 0, 0, 0), steer
+    return string.pack("<BBBBbbbbBBc8BB", high[1], high[2], high[3], high[4], fast[1], fast[2], fast[3], fast[4], b, soft or 0, under or NOTHING:sub(1, 8), 0, 0), steer
 end
 function L.pack(c) -- how this car is shown right now, for the replay
     local z, w = c.high, c.turns; if not z then return c.state.live or NOTHING end; local function s(i) return clamp(math.floor((w and w[i] or 0) / 2 + 0.5), -127, 127) end
-    return string.pack("<BBBBbbbbBBBB", clamp(math.floor(z[1] * 4 + 0.5), 1, 255), clamp(math.floor(z[2] * 4 + 0.5), 1, 255), clamp(math.floor(z[3] * 4 + 0.5), 1, 255), clamp(math.floor(z[4] * 4 + 0.5), 1, 255), s(1), s(2), s(3), s(4), (c.gear or 0) + (c.burning and 8 or 0), c.live and c.live.soft or 0, 0, 0)
+    local t, under = c.thrown, NOTHING:sub(1, 8); if t then local b = {}; for i = 1, 4 do b[i] = string.char(t[i] | t[i + 4] << 4); b[i + 4] = string.char(math.floor(math.sqrt(t[i + 8] or 0) * 15 + 0.5) | math.floor(math.sqrt(t[i + 12] or 0) * 15 + 0.5) << 4) end; under = table.concat(b) end
+    return string.pack("<BBBBbbbbBBc8BB", clamp(math.floor(z[1] * 4 + 0.5), 1, 255), clamp(math.floor(z[2] * 4 + 0.5), 1, 255), clamp(math.floor(z[3] * 4 + 0.5), 1, 255), clamp(math.floor(z[4] * 4 + 0.5), 1, 255), s(1), s(2), s(3), s(4), (c.gear or 0) + (c.burning and 8 or 0), c.live and c.live.soft or 0, under, 0, 0)
 end
-function L.read(c) -- the 12 bytes of this car, taken apart only when they are new. nil: nobody says how its wheels stand
+function L.read(c) -- the 20 bytes of this car, taken apart only when they are new. nil: nobody says how its wheels stand
     local b = c.state.live; if b == c.live_raw then return c.live end; c.live_raw = b; if not b or b:byte(1) == 0 then c.live = nil; return nil end
-    local a = { string.unpack("<BBBBbbbbBB", b) }; c.live = { high = { a[1] / 4, a[2] / 4, a[3] / 4, a[4] / 4 }, turns = { a[5] * 2, a[6] * 2, a[7] * 2, a[8] * 2 }, gear = a[9] & 7, fire = a[9] & 8 > 0, hand = a[9] & 16 > 0, soft = a[10] }; return c.live
+    local a = { string.unpack("<BBBBbbbbBBBBBBBBBB", b) }; local u = {}; for i = 1, 4 do local n, s = a[10 + i], a[14 + i]; u[i] = n & 15; u[i + 4] = n >> 4; u[i + 8] = ((s & 15) / 15) ^ 2; u[i + 12] = ((s >> 4) / 15) ^ 2; if u[i] > 9 then u[i] = 0 end; if u[i + 4] > 9 then u[i + 4] = 0 end end; c.live = { high = { a[1] / 4, a[2] / 4, a[3] / 4, a[4] / 4 }, turns = { a[5] * 2, a[6] * 2, a[7] * 2, a[8] * 2 }, gear = a[9] & 7, fire = a[9] & 8 > 0, hand = a[9] & 16 > 0, soft = a[10], under = u }; return c.live
 end
 
 -- ---------------------------------------------------------------- springs, for a car that only knows the middle of the road

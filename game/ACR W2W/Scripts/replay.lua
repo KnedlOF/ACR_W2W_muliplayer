@@ -1,9 +1,9 @@
 -- The other cars in the game's own replay. The game's recorder knows nothing of them, so where they were is kept here, twenty times a second,
 -- against the clock of the game's recorder. While the replay plays, that clock says where to put them: pausing, rewinding and jumping need nothing extra.
--- About 40 bytes a moment: a quarter of an hour of three cars is about 2 MB.
+-- About 50 bytes a moment: a quarter of an hour of three cars is about 3 MB.
 local M, life = require("motion"), require("life")
 local R = { RATE = 0.045, PER = 100, KEEP = 240 } -- seconds between moments; moments in a piece; pieces kept for one car (20 minutes)
-local FORM = "<ffffi2i2i2i2I2BBBc12"; local SIZE = string.packsize(FORM)
+local FORM = "<ffffi2i2i2i2I2BBBc20"; local SIZE = string.packsize(FORM)
 local tape, last_t = {}, -1 -- by player id: { car, name, slot, done = { { from, to, moments } }, open = { moment, ... }, hurt = { { time, damage } } }
 local mgr, mgr_next, was, checked, cars, fresh, hide = nil, 0, false, nil, nil, 0, nil
 local function ok(o) return o ~= nil and o:IsValid() end

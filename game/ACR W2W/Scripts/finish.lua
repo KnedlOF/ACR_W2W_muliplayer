@@ -9,15 +9,16 @@ local function rgb(c, a) return { R = c[1], G = c[2], B = c[3], A = a or 1 } end
 
 -- ------------------------------------------------------------------ the marshal
 local stop, stood = nil, nil -- how far along the road the car has to stop, cm; since when it stands there
-function finish.stage(at, last, length) -- once per stage. at: how far along the road an object stands; last: the finish
-    stop = nil; for _, o in ipairs(FindAllOf("BC_EndSequenceTrigger_C") or {}) do if ok(o) and o:GetFullName():find("PersistentLevel") then local d = at(o); if d and d > last and (not stop or d < stop) then stop = d end end end
+local round = false -- a circuit has no marshal: there it is enough to stop, anywhere after the finish
+function finish.stage(at, last, length) -- once per stage. at: how far along the road an object stands, nil on a circuit; last: the finish
+    stop = nil; round = at == nil; if round then stop = last; return stop end; for _, o in ipairs(FindAllOf("BC_EndSequenceTrigger_C") or {}) do if ok(o) and o:GetFullName():find("PersistentLevel") then local d = at(o); if d and d > last and (not stop or d < stop) then stop = d end end end
     stop = stop or math.min(last + 15000, math.max(last + 2000, (length or last + 15000) - 3000)); return stop
 end
 function finish.reset() stood = nil; finish.home = false end -- a new race
 -- each picture: s cm along the road, speed cm/s, done >= 0 once over the finish. Returns whether the player stands at the marshal (it stays so), and the metres still to go
 function finish.step(done, s, speed, now)
     if done < 0 or not stop then finish.home = false; stood = nil; return false end; if finish.home then return true end
-    if s > stop - 1500 and speed < 80 then stood = stood or now; if now < stood then stood = now end; if now - stood > 0.7 then finish.home = true; return true end else stood = nil end
+    if (round or s > stop - 1500) and speed < 80 then stood = stood or now; if now < stood then stood = now end; if now - stood > 0.7 then finish.home = true; return true end else stood = nil end
     return false, math.max(0, math.floor((stop - s) / 100 + 0.5))
 end
 
@@ -62,7 +63,7 @@ local function stage_name(id) -- as the game writes it, else the words of its sh
     local n = ""; pcall(function() n = info.TrackNameTextBlock:GetText():ToString() end); if #n > 1 then return n end; return ((id or ""):gsub("(%l)(%u)", "%1 %2"):gsub("(%a)(%d)", "%1 %2"):gsub("(%d)(%u%l)", "%1 %2"))
 end
 -- rows, best first: { name, car, fin = ms or -1, splits, me, s = nil if not here any more }. sectors: how many the stage has
-function finish.show(pc, rows, sectors, stage, under)
+function finish.show(pc, rows, sectors, stage, under, names)
     if page and not ok(page.w) then page = nil end; if not page then page = build(pc) end; if page.hidden then page.hidden = nil; page.w:SetVisibility(3) end; if not page.open then page.open = true; game_info(false); page.stage = stage_name(stage) end
     if page.count ~= #rows then page.count = #rows; local y = TOP + #rows * HIGH + 66; page.slots.head2:SetPosition({ X = LEFT, Y = y - 40 }); for i = 1, 4 do page.slots["part" .. i]:SetPosition({ X = LEFT, Y = y + (i - 1) * HIGH }) end; y = y + #rows * HIGH + 14; page.slots.under:SetPosition({ X = LEFT, Y = y }); page.slots.back:SetSize({ X = WIDE + 80, Y = y + 50 - (TOP - 110) }) end
     put("title", page.text.title, "RESULTS"); put("stage", page.text.stage, page.stage); put("under", page.text.under, under or "")
@@ -73,7 +74,7 @@ function finish.show(pc, rows, sectors, stage, under)
             put("t" .. i, a.TimeTextBlock, time, tc); put("d" .. i, a.TimeDifferenceTextBlock, i > 1 and r.fin >= 0 and rows[1].fin >= 0 and string.format("+%.3f", (r.fin - rows[1].fin) / 1000) or "", GREY)
             put("P" .. i, b.PositionTextBlock, place, c); put("Q" .. i, b.OverallPositionTextBlock, ""); put("N" .. i, b.DriverNameTextBlock, r.name, c); put("T" .. i, b.OverallTimeTextBlock, time, tc)
             for k = 1, 6 do local t = k <= sectors and part(r.splits, k); put("s" .. i .. k, b["Sector" .. k], t and clock(t) or k <= sectors and "-" or "", t and t == best[k] and GREEN or t and WHITE or GREY) end end end
-    for k = 1, 6 do put("h" .. k, page.head2["Sector" .. k], k <= sectors and "Sector " .. k or "") end
+    for k = 1, 6 do put("h" .. k, page.head2["Sector" .. k], k <= sectors and (names and names[k] or "Sector " .. k) or "") end
 end
 function finish.hide() if page and not page.hidden then page.hidden = true; page.open = nil; pcall(game_info, true); if ok(page.w) then page.w:SetVisibility(1) end end end
 function finish.close() local p = page; page = nil; pcall(game_info, true); if p and ok(p.w) then p.w:RemoveFromParent() end end -- leaving the stage

@@ -25,7 +25,7 @@ namespace W2W
     {
         public uint Seq; public double T; public float X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S, Rpm, Gas, Brake, Lamps /* 1 low beam, 2 high beam, 4 reversing */; public byte Flags; /* 1: only knows the middle of the road (test cars) */ public byte[] Live; // how the wheels stand and turn, the gear, flames. Only the game knows what it means; null or all zero: nothing known
         public void Write(BinaryWriter w) { w.Write(Seq); w.Write(T); foreach (var f in Floats()) w.Write(f); w.Write(Flags); w.Write(Live ?? NoLive); }
-        public const int LiveSize = 12; public static readonly byte[] NoLive = new byte[LiveSize];
+        public const int LiveSize = 20; public static readonly byte[] NoLive = new byte[LiveSize];
         public float[] Floats() { return new[] { X, Y, Z, Pitch, Yaw, Roll, Vx, Vy, Vz, Ax, Ay, YawRate, Steer, S, Rpm, Gas, Brake, Lamps }; }
         public const int Count = 18;
         public static State Read(BinaryReader r)
@@ -56,12 +56,13 @@ namespace W2W
 
     public class Lobby
     {
-        public uint Seq; /* a late packet must not bring back how things were */ public Phase Phase; public uint Race; public double Go; public float Gap; public string Stage = ""; /* what the host has picked in the menu: place/stage */ public List<Player> Players = new List<Player>();
-        public void Write(BinaryWriter w) { w.Write(Seq); w.Write((byte)Phase); w.Write(Race); w.Write(Go); w.Write(Gap); w.Write(Stage); w.Write((byte)Players.Count); foreach (var p in Players) p.Write(w); }
+        public uint Seq; /* a late packet must not bring back how things were */ public Phase Phase; public uint Race; public double Go; public float Gap; public string Stage = ""; /* what the host has picked in the menu: place/stage */ public string Weather = ""; /* and its weather and time, see W2W.Weather */ public bool Ready; /* the host has gone there: only now may the others */ public bool Thin; /* less cloud behind the cars, for all */ public byte Laps = 1; /* only where the stage is a circuit */ public List<Player> Players = new List<Player>();
+        public void Write(BinaryWriter w) { w.Write(Seq); w.Write((byte)Phase); w.Write(Race); w.Write(Go); w.Write(Gap); w.Write(Stage); w.Write(Weather); w.Write(Ready); w.Write(Thin); w.Write(Laps); w.Write((byte)Players.Count); foreach (var p in Players) p.Write(w); }
         public static Lobby Read(BinaryReader r)
         {
-            var l = new Lobby(); l.Seq = r.ReadUInt32(); l.Phase = (Phase)r.ReadByte(); l.Race = r.ReadUInt32(); l.Go = r.ReadDouble(); l.Gap = r.ReadSingle(); l.Stage = Text.Id(r.ReadString()); int n = Math.Min((int)r.ReadByte(), Wire.Most); for (int i = 0; i < n; i++) l.Players.Add(Player.Read(r)); return l;
+            var l = new Lobby(); l.Seq = r.ReadUInt32(); l.Phase = (Phase)r.ReadByte(); l.Race = r.ReadUInt32(); l.Go = r.ReadDouble(); l.Gap = r.ReadSingle(); l.Stage = Text.Id(r.ReadString()); l.Weather = W2W.Weather.Clean(r.ReadString()); l.Ready = r.ReadBoolean(); l.Thin = r.ReadBoolean(); l.Laps = Lap(r.ReadByte()); int n = Math.Min((int)r.ReadByte(), Wire.Most); for (int i = 0; i < n; i++) l.Players.Add(Player.Read(r)); return l;
         }
+        public const int MostLaps = 20; public static byte Lap(int n) { return (byte)Math.Max(1, Math.Min(MostLaps, n)); }
         public Player Of(int id) { return Players.FirstOrDefault(p => p.Id == id); }
     }
 
@@ -72,9 +73,26 @@ namespace W2W
         public static string Id(string s) { s = s ?? ""; return s.Length <= 63 && s.All(c => c < 128 && (char.IsLetterOrDigit(c) || c == '_' || c == '/')) ? s : ""; }
     }
 
+    /// <summary>The weather and the time of day the host has set, as the game's menu part writes them down: 15 numbers with commas between them, in the order of the list W in menu.lua. They go
+    /// straight into the game's settings on every other PC, so each has to be a number the game itself could have. The text is never changed: both ends compare it letter by letter.</summary>
+    public static class Weather
+    {
+        static readonly double[][] Fit = { new[] { 0.0, 11, 0 }, new[] { -1000.0, 1000, 1 }, new[] { 0.0, 1, 0 }, new[] { 0.0, 11, 0 }, new[] { -1000.0, 1000, 1 }, new[] { 0.0, 1, 0 }, new[] { 0.0, 1000, 0 }, new[] { 0.0, 1000, 0 }, new[] { 0.0, 1, 0 }, new[] { 0.0, 86400, 1 }, new[] { 0.0, 1000, 0 }, new[] { -2147483648.0, 2147483647, 0 }, new[] { 0.0, 1000, 1 }, new[] { 0.0, 1000, 1 }, new[] { 0.0, 20, 0 } }; // least, most, 1: may have a fraction
+        public static string Clean(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length > 120) return ""; var p = s.Split(','); if (p.Length != Fit.Length) return "";
+            for (int i = 0; i < p.Length; i++)
+            {
+                double v; var x = p[i]; if (x.Length == 0 || x.Length > 13 || x.Any(c => !(c >= '0' && c <= '9' || c == '.' && Fit[i][2] == 1 || c == '-' && Fit[i][0] < 0))) return "";
+                if (!double.TryParse(x, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) || v < Fit[i][0] || v > Fit[i][1]) return "";
+            }
+            return s;
+        }
+    }
+
     public static class Wire
     {
-        public const int Most = 4, Port = 27960; public const byte Version = 6;
+        public const int Most = 4, Port = 27960; public const byte Version = 7;
         public enum Kind : byte { Join = 1, Welcome, Refuse, Ping, Pong, State, Lobby, Info, Leave, Begin }
         public static byte[] Pack(Kind k, Action<BinaryWriter> body) { var m = new MemoryStream(); var w = new BinaryWriter(m, Encoding.UTF8); w.Write((byte)'W'); w.Write((byte)'2'); w.Write(Version); w.Write((byte)k); if (body != null) body(w); w.Flush(); return m.ToArray(); }
         /// <summary>null when it isn't ours. A different version is still opened, so the host can say so.</summary>
@@ -101,7 +119,7 @@ namespace W2W
         public const double Silent = 8000, Kept = 30000; // ms without a word: from then on nobody waits for this player; and from then on the seat is free. A game that loads or a line that breaks comes back to its own seat
         public double Patience = 120000; /* so long after the last car is in the results come, wherever the cars are */ uint _states;
         readonly Socket _s; readonly Thread _t; volatile bool _stop; readonly object _lock = new object(); readonly List<Seat> _seats = new List<Seat>(); readonly Lobby _l = new Lobby(); double _next, _together = -1;
-        public readonly string Code; public float Gap; public int Order; /* the grid: 0 last race's result, 1 by lot, 2 as the host puts them */ readonly Random _lot = new Random(); public bool Auto = true; public double Lead = 12000; public readonly int Port;
+        public readonly string Code; bool _there; public float Gap; public bool Thin; public int Laps = 3; public int Order; /* the grid: 0 last race's result, 1 by lot, 2 as the host puts them */ readonly Random _lot = new Random(); public bool Auto = true; public double Lead = 12000; public readonly int Port;
         public Server(int port, string code)
         {
             Code = code; _s = Wire.Socket(port, true); Port = ((IPEndPoint)_s.LocalEndPoint).Port; _t = Safe.Thread(Run);
@@ -206,7 +224,9 @@ namespace W2W
         {
             lock (_lock) { if (!Settled) return; var q = _seats.OrderBy(x => x.P.Slot).ToList(); var i = q.FindIndex(x => x.P.Id == id); if (i < 0) return; var s = q[i]; q.RemoveAt(i); q.Insert(i == 0 ? q.Count : i - 1, s); for (byte k = 0; k < q.Count; k++) q[k].P.Slot = k; Tell(); }
         }
-        public void Pick(string stage) { lock (_lock) _l.Stage = Text.Id(stage); }
+        /// <summary>What stands on the host's page now. Something else than before: the others wait again until the host has gone there.</summary>
+        public void Pick(string stage, string weather = "") { lock (_lock) { stage = Text.Id(stage); weather = Weather.Clean(weather); if (stage != _l.Stage || weather != _l.Weather) _l.Ready = false; _l.Stage = stage; _l.Weather = weather; } }
+        public void Go() { lock (_lock) if (_l.Stage != "") { _l.Ready = true; Tell(); } }
         static void Fresh(Player p) { p.Finish = -1; p.Splits = Player.NoSplits(); p.Home = false; }
         /// <summary>Everybody to the grid. The order: last race's finishers first, in their order; at first by who joined. Or by lot, or as the host wants it.</summary>
         void Begin()
@@ -226,13 +246,13 @@ namespace W2W
         void Step()
         {
             var now = Clock.Ms; _seats.RemoveAll(x => now - x.Seen > (x.Spoke ? Kept : 3000)); foreach (var x in _seats) if (now - x.Seen > Silent) x.P.OnStage = false; var here = _seats.Where(x => now - x.Seen <= Silent).ToList();
-            if (_l.Phase == Phase.Countdown && now >= _l.Go) _l.Phase = Phase.Racing;
+            var there = here.Any(x => x.P.Id == 0 && x.P.OnStage); if (there && _l.Stage != "") _l.Ready = true; else if (_there && !there) _l.Ready = false; _there = there; /* back in the menu the host may pick another one */ if (_l.Phase == Phase.Countdown && now >= _l.Go) _l.Phase = Phase.Racing;
             if (_l.Phase == Phase.Racing && here.Count > 0 && here.All(x => x.P.Finish > 0) && (here.All(x => x.P.Home || !x.P.OnStage) || now - here.Max(x => x.In) > Patience)) _l.Phase = Phase.Results; // all are in, and at the marshal or back in the menu
             if (_l.Phase != Phase.Lobby && _seats.All(x => !x.P.OnStage)) { _l.Phase = Phase.Lobby; _together = -1; foreach (var x in _seats) Fresh(x.P); } // all went back to the menu
             if (_l.Phase == Phase.Lobby && Auto && _seats.Count > 1 && WaitingFor() == "") { if (_together < 0) _together = now; else if (now - _together > 3000) Begin(); } else if (_l.Phase == Phase.Lobby) _together = -1;
             Tell();
         }
-        void Tell() { _l.Seq++; _l.Players = _seats.Select(x => x.P).ToList(); var o = Wire.Pack(Wire.Kind.Lobby, _l.Write); foreach (var x in _seats) Send(o, x.At); }
+        void Tell() { _l.Seq++; _l.Thin = Thin; if (Settled || _l.Phase == Phase.Countdown) _l.Laps = Lobby.Lap(Laps); /* never in the middle of a race */ _l.Players = _seats.Select(x => x.P).ToList(); var o = Wire.Pack(Wire.Kind.Lobby, _l.Write); foreach (var x in _seats) Send(o, x.At); }
         /// <summary>The host closes the race: the others needn't wait for it to come back.</summary>
         public void Goodbye() { if (_stop) return; lock (_lock) for (int i = 0; i < 2; i++) foreach (var x in _seats) Send(Wire.Pack(Wire.Kind.Leave, w => w.Write(x.Nonce)), x.At); }
         public void Dispose() { Goodbye(); _stop = true; _s.Close(); _t.Join(500); }

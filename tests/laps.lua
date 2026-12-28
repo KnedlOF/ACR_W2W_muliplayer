@@ -1,0 +1,12 @@
+-- A stage that goes round, both ways: laid out lap after lap, and a car that drives it is always in the right lap, also after it was put back on the road or lost for a moment.
+local f = assert(io.open(arg[1] .. "/main.lua", "rb")); local src = f:read("a"):gsub("\r\n", "\n"); f:close(); local part = assert(src:match("\n(local road, line, finish_at.-)\n%-%- %-+ the other cars"), "the part of main.lua about the stage isn't where it was")
+local R, LONG = 14700, 2 * math.pi * 14700; local function place(d) local a = d / R; return { X = math.cos(a) * R, Y = math.sin(a) * R, Z = 100 * math.sin(a) } end
+local spline = { IsClosedLoop = function() return true end, GetSplineLength = function() return LONG end, GetLocationAtDistanceAlongSpline = function(_, d) assert(d >= 0 and d <= LONG); return place(d) end }
+local run = assert(load("local F, log, live, ok, link, app = ...; " .. part .. "\nreturn { read = read_loop, along = along, columns = columns, put = function() at_i = nil end, fresh = function() at_i = nil; at_last = nil end, get = function() return road, line, finish_at, marks, loop end }"))
+for _, way in ipairs({ 1, -1 }) do for _, laps in ipairs({ 1, 3, 6, 20 }) do
+    local m = run({ stage = function() end }); local first = 11364; local at = { first, (first + way * 27000) % LONG, (first + way * 56000) % LONG }; m.read("X", spline, at, laps); local road, line, finish, marks, loop = m.get()
+    assert(math.abs(finish - line - laps * LONG) < 1 and #marks - 1 <= 6 and math.abs(marks[#marks] - finish) < 1 and math.abs(marks[2] - (laps == 1 and line + 27000 or line + loop.per * LONG)) < 1, "marks"); assert(#m.columns() == #marks - 1); for i = 2, #marks do assert(marks[i] > marks[i - 1], "marks in order") end
+    local function car(s, side) local d = (first + (s - line) * way) % LONG; local p = place(d); local k = 1 + side / R; return { X = p.X * k, Y = p.Y * k, Z = p.Z } end
+    m.fresh(); for s = line - 4000, finish + 14000, 777 do local got = m.along(car(s, 300 * math.sin(s / 9000))); assert(math.abs(got - s) < 60, string.format("way %d laps %d: at %.0f it says %.0f", way, laps, s, got)); if s // 777 % 40 == 0 then m.put(); assert(math.abs(m.along(car(s - 3000, 0)) - (s - 3000)) < 60, "put back: another lap"); m.along(car(s, 0)) end end
+end end
+local m = run({ stage = function() end }); m.read("X", spline, { 11364, 38303, 67206 }, 10); assert(m.columns()[1] == "Laps 1-2" and m.columns()[5] == "Laps 9-10"); print("ok   laps: a circuit, both ways, 1 to 20 laps")

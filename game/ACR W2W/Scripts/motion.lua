@@ -1,32 +1,48 @@
 -- Where another player's car is right now. What arrives is a little old, so it is driven on from there: with its speed, its acceleration and
 -- its turning. When the next news says it was a bit different, the car glides over instead of jumping.
-local M = { GLIDE = 0.16, AHEAD = 0.30, FADE = 0.50, JUMP = 1500 } -- after AHEAD seconds without news the car rolls out within FADE seconds, instead of stopping dead
+-- And what a hit from your car does to it is shown at once (`M.kick`, contact.lua): their own news about it is still on its way.
+local M = { GLIDE = 0.16, AHEAD = 0.30, FADE = 0.50, JUMP = 1500, SKEW = 0.02, WAIT = 0.25, BIG = 120, FELT = 60 } -- after AHEAD seconds without news the car rolls out within FADE seconds, instead of stopping dead
 local function turn(a) return (a + 180) % 360 - 180 end
 local KEYS = { "x", "y", "z", "pitch", "yaw", "roll" }
 
 -- s: seq t x y z pitch yaw roll vx vy vz ax ay yr (cm, degrees, seconds); returns a new table for the moment t
 function M.ahead(s, t)
     local d = math.max(-0.1, math.min(M.AHEAD, t - s.t)); local h = 0.5 * d * d; local over = math.max(0, math.min(M.FADE, t - s.t - M.AHEAD)); local left = 1 - over / M.FADE; local more = over * (1 + left) / 2
-    local vx, vy = s.vx + s.ax * d, s.vy + s.ay * d; return { x = s.x + s.vx * d + s.ax * h + vx * more, y = s.y + s.vy * d + s.ay * h + vy * more, z = s.z + s.vz * (d + more), pitch = s.pitch, yaw = s.yaw + s.yr * d, roll = s.roll, vx = vx * left, vy = vy * left, vz = s.vz * left }
+    local vx, vy = s.vx + s.ax * d, s.vy + s.ay * d; return { x = s.x + s.vx * d + s.ax * h + vx * more, y = s.y + s.vy * d + s.ay * h + vy * more, z = s.z + s.vz * (d + more), pitch = s.pitch, yaw = s.yaw + s.yr * d, roll = s.roll, vx = vx * left, vy = vy * left, vz = s.vz * left, yr = s.yr * left }
 end
 
-function M.new() return { off = { x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0 } } end
+-- side: how far the car is shown beside where it is reckoned to be, so that it never stands in yours. kicks: { t, vx, vy, yr }
+function M.new() return { off = { x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0 }, side = { 0, 0 }, kicks = {} } end
+
+function M.kick(o, now, vx, vy, yr) -- your car has just given it this much speed (cm/s, degrees/s)
+    local k = o.kicks; local l = k[#k]; if l and now - l[1] < 0.02 then l[2] = l[2] + vx; l[3] = l[3] + vy; l[4] = l[4] + yr elseif #k < 24 then k[#k + 1] = { now, vx, vy, yr } end
+end
+local function kicked(o, p, now) for _, k in ipairs(o.kicks) do local d = math.max(0, math.min(0.4, now - k[1])); p.x = p.x + k[2] * d; p.y = p.y + k[3] * d; p.yaw = p.yaw + k[4] * d; p.vx = p.vx + k[2]; p.vy = p.vy + k[3]; p.yr = p.yr + k[4] end; return p end
+
+-- Has this news a jump in its speed that no tyre can make? Then they felt a hit. If it is the one shown here already, that one is done with; if not, contact.lua hears of it
+local function felt(o, was, s)
+    local d = s.t - was.t; if d <= 0 or d > 0.3 then return end; local x, y = s.vx - was.vx - was.ax * d, s.vy - was.vy - was.ay * d; local far = math.sqrt(x * x + y * y); if far < M.FELT or far < 4000 * d then return end
+    for i, k in ipairs(o.kicks) do local size = k[2] * k[2] + k[3] * k[3]; if size > M.FELT ^ 2 and x * k[2] + y * k[3] > 0.35 * size then table.remove(o.kicks, i); return end end
+    local j = o.jolt; if j and s.t - j[1] < 0.06 then j[2] = j[2] + x; j[3] = j[3] + y; j[4] = j[4] + s.yr - was.yr else o.jolt = { s.t, x, y, s.yr - was.yr } end
+end
 
 function M.push(o, s, now)
-    if o.last and s.seq == o.last.seq then return end
-    if o.shown and M.at(o, now) then -- where it would be shown right now by the old news, against the new
-        local p = M.ahead(s, now); local far = math.abs(o.shown.x - p.x) + math.abs(o.shown.y - p.y) + math.abs(o.shown.z - p.z) > M.JUMP
-        for _, k in ipairs(KEYS) do local d = o.shown[k] - p[k]; if k == "pitch" or k == "yaw" or k == "roll" then d = turn(d) end; o.off[k] = far and 0 or d end
+    local was = o.last; if was and s.seq == was.seq then return end
+    local shown = was and o.shown and M.at(o, now); if was then felt(o, was, s) end
+    for i = #o.kicks, 1, -1 do local k = o.kicks[i]; local big = k[2] * k[2] + k[3] * k[3] > M.BIG ^ 2; if s.t > k[1] + (big and M.WAIT or M.SKEW) then table.remove(o.kicks, i) end end -- a small push is in the news of that moment; a hit until it is seen there, or never came
+    if shown then -- where it would be shown right now by the old news, against the new
+        local p = kicked(o, M.ahead(s, now), now); shown.x = shown.x - o.side[1]; shown.y = shown.y - o.side[2]; local by = math.abs(shown.x - p.x) + math.abs(shown.y - p.y) + math.abs(shown.z - p.z); local far = by > M.JUMP; if by > 450 then o.jumped = now end
+        for _, k in ipairs(KEYS) do local d = shown[k] - p[k]; if k == "pitch" or k == "yaw" or k == "roll" then d = turn(d) end; o.off[k] = far and 0 or d end
         o.at = now
-    end
+    elseif not was then o.jumped = now end
     o.last = s
 end
 
 -- the car at this moment, or nil when nothing was heard for too long
 function M.at(o, now)
     local s = o.last; if not s or now - s.t > 3 then o.shown = nil; return nil end
-    local p = M.ahead(s, now); local left = o.at and math.exp(-(now - o.at) / M.GLIDE) or 0
-    for _, k in ipairs(KEYS) do p[k] = p[k] + o.off[k] * left end
+    local p = kicked(o, M.ahead(s, now), now); local left = o.at and math.exp(-(now - o.at) / M.GLIDE) or 0
+    for _, k in ipairs(KEYS) do p[k] = p[k] + o.off[k] * left end; p.x = p.x + o.side[1]; p.y = p.y + o.side[2]
     p.steer = s.steer; p.v = math.sqrt(p.vx * p.vx + p.vy * p.vy); p.rpm = s.rpm; p.gas = s.gas; p.brake = s.brake; p.lamps = s.lamps;
     o.shown = p; return p
 end
