@@ -90,3 +90,7 @@ The Wheel to Wheel page tells you. For that the mod reads one small file from th
 ## For developers
 
 `build.bat` builds the network library with the compilers that come with Windows, `test.bat` runs the checks, `package.bat` makes the zip, `setup` holds its installer. `src\Net.cs` is the network, `src\Bridge.cs` the link to the game, `src\InGame.cs` what the menu orders, `src\Door.il` how the game opens the library, `game\ACR W2W\Scripts` the part inside the game. UE4SS in `game\loader` is by its own authors, under the MIT License.
+
+## License
+
+The code is under the MIT License, see `LICENSE`. UE4SS, in `game\loader`, is by its own authors and also under the MIT License; its text is installed with it. Assetto Corsa Rally, its cars, stages and artwork belong to their owners and are not covered.

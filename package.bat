@@ -7,6 +7,7 @@ set M=%P%\ue4ss\Mods\ACR W2W
 if exist %P% rmdir /s /q %P%
 mkdir "%M%\Scripts" "%M%\net" "%M%\loading"
 copy /y README.md "%M%" >nul || exit /b 1
+copy /y LICENSE "%M%" >nul || exit /b 1
 copy /y "game\ACR W2W\Scripts\*.lua" "%M%\Scripts" >nul || exit /b 1
 copy /y "game\ACR W2W\tile.png" "%M%" >nul || exit /b 1
 copy /y "game\ACR W2W\loading\*.jpg" "%M%\loading" >nul || exit /b 1
