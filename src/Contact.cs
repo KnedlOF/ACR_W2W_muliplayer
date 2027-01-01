@@ -9,7 +9,7 @@ namespace W2W
 
     public class Contact
     {
-        public const double Bounce = 0.15, Rub = 0.4, Apart = 100, Pull = 3, High = 110, Round = 0.8, CutX = 28, CutY = 36, Big = 120, Least = 60, Skew = 0.02, Wait = 0.25; public static bool Turn = false; // must be the same as TURN in contact.lua
+        public const double Bounce = 0.15, Rub = 0.4, Apart = 100, Pull = 3, Back = 250, Out = 600, High = 110, Round = 0.8, CutX = 28, CutY = 36, Big = 120, Least = 60, Skew = 0.02, Wait = 0.25; public static bool Turn = false; // must be the same as TURN in contact.lua
         static double Rad(double d) { return d * Math.PI / 180; }
         static double Clamp(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
         static double Reach(Body b, double a) { a = Math.Abs(a); var s = Math.Sqrt(Math.Max(0, 1 - a * a)); return Math.Max(a * b.Hx + s * (b.Hy - CutY), a * (b.Hx - CutX) + s * b.Hy); }
@@ -50,7 +50,7 @@ namespace W2W
             double at = ax * ty - ay * tx, bt = bx * ty - by * tx, f = Clamp(-vt / (ma + mb + at * at * ia + bt * bt * ib), -Rub * j, Rub * j), jx = nx * j + tx * f, jy = ny * j + ty * f; return new[] { -jx * ma, -jy * ma, -(ax * jy - ay * jx) * ia, jx * mb, jy * mb, (bx * jy - by * jx) * ib };
         }
 
-        class Pair { public State Last; public bool Known, Ghost = true; public double At = -9, Jumped = -9, SideX, SideY; public List<double[]> Kicks = new List<double[]>(); public double[] Jolt; }
+        class Pair { public State Last; public bool Known, Ghost = true; public double At = -9, Jumped = -9, SideX, SideY, Fast; public List<double[]> Kicks = new List<double[]>(); public double[] Jolt; }
         readonly Dictionary<int, Pair> _pairs = new Dictionary<int, Pair>(); double _calm = -9;
         /// <summary>This car was just put somewhere: nobody is hit until it is clear of everybody.</summary>
         public void Calm(double now) { _calm = now; }
@@ -67,15 +67,16 @@ namespace W2W
             foreach (var one in cars)
             {
                 Pair p; var s = one.Value; if (!_pairs.TryGetValue(one.Key, out p)) _pairs[one.Key] = p = new Pair();
-                if (!p.Known || p.Last.Seq != s.Seq) { if (p.Known) { Felt(p, s); double t = (s.T - p.Last.T) / 1000; if (Math.Abs(s.X - p.Last.X - s.Vx * t) + Math.Abs(s.Y - p.Last.Y - s.Vy * t) > 450) p.Jumped = now; } else p.Jumped = now; p.Kicks.RemoveAll(k => s.T / 1000 > k[0] + (k[1] * k[1] + k[2] * k[2] > Big * Big ? Wait : Skew)); p.Last = s; p.Known = true; }
-                double age = now - s.T / 1000, d = Clamp(age, -0.1, 0.3); var b = new Body { X = s.X + s.Vx * d + s.Ax * d * d / 2, Y = s.Y + s.Vy * d + s.Ay * d * d / 2, Yaw = s.Yaw + s.YawRate * d, Vx = s.Vx + s.Ax * d, Vy = s.Vy + s.Ay * d, W = Rad(Clamp(s.YawRate, -400, 400)) };
+                if (!p.Known || p.Last.Seq != s.Seq) { if (p.Known) { Felt(p, s); double t = (s.T - p.Last.T) / 1000; if (t > 3 || Math.Abs(s.X - p.Last.X - s.Vx * t) + Math.Abs(s.Y - p.Last.Y - s.Vy * t) > 450) p.Jumped = now; } else p.Jumped = now; p.Kicks.RemoveAll(k => s.T / 1000 > k[0] + (k[1] * k[1] + k[2] * k[2] > Big * Big ? Wait : Skew)); p.Last = s; p.Known = true; }
+                double age = now - s.T / 1000, d = Clamp(age, -0.1, 0.3), even = Clamp(age - 0.3, 0, 0.2); var b = new Body { X = s.X + s.Vx * d + s.Ax * d * d / 2 + (s.Vx + s.Ax * d) * even, Y = s.Y + s.Vy * d + s.Ay * d * d / 2 + (s.Vy + s.Ay * d) * even, Yaw = s.Yaw + s.YawRate * d, Vx = s.Vx + s.Ax * d, Vy = s.Vy + s.Ay * d, W = Rad(Clamp(s.YawRate, -400, 400)) };
                 foreach (var k in p.Kicks) { var e = Clamp(now - k[0], 0, 0.4); b.X += k[1] * e; b.Y += k[2] * e; b.Yaw += k[3] * e; b.Vx += k[1]; b.Vy += k[2]; b.W += Rad(k[3]); }
-                var left = Math.Exp(-dt / 0.2); p.SideX *= left; p.SideY *= left; if (p.Jolt != null && now - p.Jolt[0] > 0.3) p.Jolt = null;
+                var left = Math.Exp(-dt / 0.2); var far = Math.Sqrt(p.SideX * p.SideX + p.SideY * p.SideY); if (far * (1 - left) > Back * dt) left = 1 - Back * dt / far; p.SideX *= left; p.SideY *= left; if (p.Jolt != null && now - p.Jolt[0] > 0.3) p.Jolt = null;
                 if (!(Math.Abs(b.X - a.X) + Math.Abs(b.Y - a.Y) < 900 && Math.Abs(s.Z - z) < High && Math.Abs(b.Vx) < 12000 && Math.Abs(b.Vy) < 12000)) { p.SideX = p.SideY = 0; if (age < 0.6 && !calm && now - p.Jumped >= 0.6) p.Ghost = false; continue; }
-                b.X += p.SideX; b.Y += p.SideY; bool quiet = calm || age >= 0.6 || now - p.Jumped < 0.6; var m = Meet(a, b); double deep = m[0], nx = m[1], ny = m[2]; if (quiet) p.Ghost = true; if (p.Ghost) { if (deep < -5 && !quiet) p.Ghost = false; else { p.SideX = p.SideY = 0; continue; } }
+                p.Fast = Math.Max(Math.Sqrt((a.Vx - b.Vx) * (a.Vx - b.Vx) + (a.Vy - b.Vy) * (a.Vy - b.Vy)) + 150 * Math.Abs(a.W - b.W), p.Fast * Math.Exp(-dt / 0.5));
+                b.X += p.SideX; b.Y += p.SideY; bool quiet = calm || age >= 0.6 || now - p.Jumped < 0.6; var m = Meet(a, b); double deep = m[0], nx = m[1], ny = m[2]; if (quiet) p.Ghost = true; if (p.Ghost) { if (deep < -5 && !quiet) p.Ghost = false; else continue; }
                 bool first = now - p.At > 0.3, struck = p.Jolt != null && first && p.Jolt[1] * nx + p.Jolt[2] * ny > 0; if (deep <= 0 && !(struck && deep > -80)) continue;
-                if (first && deep > 100 + Math.Max(0, (a.Vx - b.Vx) * nx + (a.Vy - b.Vy) * ny) * dt * 2) { p.Ghost = true; p.SideX = p.SideY = 0; continue; }
-                if (struck) { b.Vx -= p.Jolt[1]; b.Vy -= p.Jolt[2]; b.W -= Rad(p.Jolt[3]); p.Jolt = null; } double sx = 0, sy = 0; if (deep > 0) { p.SideX += nx * deep; p.SideY += ny * deep; } else { sx = -nx * (2 - deep); sy = -ny * (2 - deep); }
+                if (first && deep > 100 + Math.Max(0, (a.Vx - b.Vx) * nx + (a.Vy - b.Vy) * ny) * dt * 2) { p.Ghost = true; continue; }
+                if (struck) { b.Vx -= p.Jolt[1]; b.Vy -= p.Jolt[2]; b.W -= Rad(p.Jolt[3]); p.Jolt = null; } double sx = 0, sy = 0; if (deep > 0) { var step = Math.Min(deep, (p.Fast * 1.5 + Out) * dt); p.SideX += nx * step; p.SideY += ny * step; } else { sx = -nx * (2 - deep); sy = -ny * (2 - deep); }
                 var at = Spot(a, b, sx, sy) ?? new[] { a.X + nx * 80, a.Y + ny * 80 }; var off = Math.Sqrt(p.SideX * p.SideX + p.SideY * p.SideY); var h = Hit(a, b, at[0], at[1], nx, ny, !struck && off > 3 ? Math.Min(Apart, off * Pull) : 0); if (deep > 0 || h != null) p.At = now; if (h == null) continue;
                 if (!(Math.Sqrt(h[0] * h[0] + h[1] * h[1]) <= 4000)) continue; a.Vx += h[0]; a.Vy += h[1]; a.W += h[2]; any = true; if (!struck && p.Kicks.Count < 24) p.Kicks.Add(new[] { now, h[3], h[4], h[5] * 180 / Math.PI });
             }

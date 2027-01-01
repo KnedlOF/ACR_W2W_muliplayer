@@ -67,12 +67,21 @@ end
 local MARK = -0.5 -- dB, on the volume of an engine, exhaust or tyre: tells ours from the game's
 local function value(x, k) local u, f = {}, {}; Snd:EventInstanceGetParameterValue(x, N[k], u, f); return type(u.UserValue) == "number" and u.UserValue or nil end
 local function each(a, e, f) for _, x in ipairs(Snd:FindEventInstances(a, e)) do x = x.get and x:get() or x; f(x) end end
--- The game lets the engine of the hidden body idle, and plays its tyres, springs, wind and gearbox too, unheard. All that is stopped.
+-- The game plays the sounds of a car without physics too: an engine that doesn't turn, tyres, springs, wind and gearbox that stand still. Unheard, but they cost the mix as much. All that is stopped.
+-- A car without physics is not made quite ready by the game: the driver's suit, shoes, gloves and helmet are not tied to the driver who sits there but stand upright, feet through the floor and
+-- the helmet through the roof, and the driver isn't told where the pedals are, so the right foot reaches for the middle of the world. Done here while the car still waits unseen and stands still; then the crew is kept as it sits
+function L.crew(a)
+    local d = a.Driver; if not ok(d) then return end; for _, k in ipairs({ "HansDriver", "HelmetDriver", "GlovesDriver", "ShoesDriver", "SuitDriver" }) do pcall(function() if ok(a[k]) then a[k]:SetLeaderPoseComponent(d, true, false) end end) end
+    local o, m = d.AnimScriptInstance, a.InternalMesh; if not ok(o) or not ok(m) then return end
+    for k, s in pairs({ GasPedalSocketLocation = "SOCKET_Accelerator", BrakePedalSocketLocation = "SOCKET_Brake", ClutchPedalSocketLocation = "SOCKET_Clutch", GearShifterSocketLocation = "SOCKET_GearShifter" }) do pcall(function()
+            local n = FName(s); if m:DoesSocketExist(n) then local p = m:GetSocketLocation(n); o[k] = { X = p.X, Y = p.Y, Z = p.Z } end end) end
+end
 function L.silence(c, pc)
-    local a = c.actor; local rpm = a:GetRPMS(); local mine = pc.Pawn:GetRPMS(); if not c.muted and rpm > 100 and math.abs(mine - rpm) >= 3 then local all = true -- another car here may have the same engine: it is the one that turns as fast as ours
-        for _, k in ipairs({ "EngineEvent", "ExhaustEvent" }) do local e = a.CarAudio[k]; if ok(e) then local done = false; each(a, e, function(x) if math.abs((value(x, "rpmEngine") or 0) - rpm) < 3 and math.abs((value(x, "volCoef") or 0) - MARK) > 0.1 then Snd:EventInstanceStop(x, false); done = true end end); all = all and done end end; c.muted = all end
-    if not c.hushed and a:GetVelocityCMS().Z < -9000 then c.hushed = true -- nothing on the road is as fast as a falling body
-        for _, k in ipairs({ "WheelsEvent", "SuspensionEvent", "TransmissionEvent", "AeroEvent" }) do local e = a.CarAudio[k]; if ok(e) then each(a, e, function(x) if (value(x, "speedVehicle") or 0) > 80 then Snd:EventInstanceStop(x, false) end end) end end
+    local a = c.actor; if not c.deaf then c.deaf = true; a.CarAudio:SetComponentTickEnabled(false) end -- otherwise it starts them again in the next picture
+    if not c.muted and (pc.Pawn:GetRPMS() > 100 or pc.Pawn:GetClass():GetAddress() ~= a:GetClass():GetAddress()) then c.muted = true -- your own engine, if it is the same one, must turn: then it isn't taken for theirs. Ours never say less than 600
+        for _, k in ipairs({ "EngineEvent", "ExhaustEvent" }) do local e = a.CarAudio[k]; if ok(e) then each(a, e, function(x) if (value(x, "rpmEngine") or 1) == 0 and math.abs((value(x, "volCoef") or 0) - MARK) > 0.1 then Snd:EventInstanceStop(x, true) end end) end end end
+    if not c.hushed then c.hushed = true -- your own car is never quite still, the game says 0.1 at least
+        for _, k in ipairs({ "WheelsEvent", "SuspensionEvent", "TransmissionEvent", "AeroEvent" }) do local e = a.CarAudio[k]; if ok(e) then each(a, e, function(x) if (value(x, "speedVehicle") or 1) == 0 and math.abs((value(x, "volCoef") or 0) - MARK) > 0.1 and (value(x, "rpmTransmissionIn") or 0) < 100 then Snd:EventInstanceStop(x, true) end end) end end
     end
 end
 -- which ground the tyres are heard on: the same as under your own
@@ -99,7 +108,7 @@ function L.sound(c, p, far, dt) -- the news comes in steps; an engine glides
         if on and s == nil then s = start(c, i); list[i] = s end -- they come and go softly
         if s then local want = on and not c.still and s.loud or 0; if s.vol ~= want then local d = dt * 2; s.vol = math.abs(want - s.vol) <= d and want or s.vol + (want > s.vol and d or -d); if ok(s.o) then s.o:SetVolume(s.vol) end end; if not on and s.vol == 0 then if ok(s.o) then s.o:Stop() end; list[i] = nil end end end -- a stopped one deletes itself
     local rpm = math.max(600, c.rpm); local pulse = c.pulse or {}; for i = 1, 2 do local s = list[i]; if s and ok(s.o) then set(s, "rpmEngine", rpm, 4); set(s, "loadEngine", c.load); set(s, "torqueEngine", c.load * 0.9); if i == 2 then set(s, "triggerOverrun", pulse.over or 0, 0.01); set(s, "triggerOffThrottle", pulse.off or 0, 0.01); set(s, "triggerGearUp", pulse.up or 0, 0.01) end end end
-    c.heard = (c.heard or 0) + 1; if c.heard % 3 ~= 0 then return end; dt = dt * 3; local v = math.sqrt(p.vx * p.vx + p.vy * p.vy) / 100
+    c.sounded = (c.sounded or 0) + 1; if c.sounded % 3 ~= 0 then return end; dt = dt * 3; local v = math.sqrt(p.vx * p.vx + p.vy * p.vy) / 100
     local s = list[3]; if s and ok(s.o) then set(s, "rpmTransmissionIn", rpm, 10); set(s, "rpmTransmissionOut", v * 230, 10); set(s, "speedVehicle", v, 0.1); set(s, "torqueEngine", c.load * 0.9) end
     s = list[4]; if s and ok(s.o) then local want = c.load * clamp((rpm - 2000) / 3000, 0, 1); c.boost = (c.boost or 0) + (want - (c.boost or 0)) * math.min(1, dt * (want > (c.boost or 0) and 3 or 8)); set(s, "pressureTurbo", c.boost); set(s, "rpmTurboSpindle", 10300 + 98000 * c.boost, 200); set(s, "rpmSuperchargerSpindle", rpm, 20); set(s, "eventTrigger", c.load < 0.15 and 1 or 0) end
     s = list[5]; if s and ok(s.o) then for _, k in ipairs(GROUND) do set(s, k, under[k] or 0) end; set(s, "speedVehicle", v, 0.1); local a = math.rad(p.yaw); local across = math.abs(p.vx * math.cos(a) + p.vy * math.sin(a)) / 100; local lat = v > 1.5 and clamp(across / v * 2, 0, 1) or 0

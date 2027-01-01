@@ -1,6 +1,6 @@
 # ACR W2W
 
-Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.3. No game file is changed.
+Wheel to wheel for Assetto Corsa Rally: up to 4 of you on the same stage at the same time, seeing each other's real cars. No server to rent: one of you hosts. Unofficial fan tool, version 0.9.4. No game file is changed.
 
 **[Download the newest version](https://github.com/KnedlOF/ACR_W2W_muliplayer/releases/latest)**
 
@@ -45,14 +45,16 @@ The host can also set, with the mouse or with the arrow keys and Enter:
 - **Starting order:** drag a player up or down in the list. Or choose **RESULT** (the last winner first) or **RANDOM**.
 - **Seconds between cars:** a slider. Start one after another. Everybody's time counts from their own start.
 - **Start by itself:** turn it off to start with F9 when you like.
-- **Dust clouds behind cars**, for everybody: **FULL** as in the game, or **LESS**, which takes away the cloud of snow or dust that hangs behind the others, so you see past them. In the replay your own car has none either. Flying snow and stones stay.
+- **Settings** has the rest: names over cars, the mirror, the dust clouds, the public IP and the test drivers.
+- **Rear view mirror** (in the settings), only for you: a small mirror at the top of the screen, with the dust behind you. It is on; turn it off if you don't want it or need the few pictures a second it costs.
+- **Dust clouds behind cars** (in the settings), for everybody: **FULL** as in the game, or **LESS**, which takes away the cloud of snow or dust that hangs behind the others, so you see past them. In the replay your own car has none either. Flying snow and stones stay.
 - **Laps**, 1 to 20, on every stage that goes round, such as Livigno, also on circuits from mods. The row appears once you have picked such a stage. Everybody starts on the grid before the line, not in the pits. The race ends at the line after the last lap: stop anywhere, there is no marshal. Who cuts a corner is found again where they come back to the road; who leaves out half a lap has to drive it again.
 
 Everybody starts every race with a whole car, also after a restart.
 
 **With a controller:** the d-pad or the left stick moves and changes values, A presses, B goes back. An address can only be typed on a keyboard, but **Paste an invitation** works.
 
-Everybody sets **Names over cars** for themselves: **SMART** as above, **ALWAYS** or **OFF**.
+Everybody sets **Names over cars** in the **Settings** for themselves: **SMART** as above, **ALWAYS** or **OFF**.
 
 It runs in the game's Free Practice, but only when you go there with **To the stage**: Free Practice from the game's own menu stays as it always was. It can't touch the leaderboards or the game's own online mode. The game's own start procedure and penalties are off while you are in a race of ours.
 
@@ -62,13 +64,13 @@ It runs in the game's Free Practice, but only when you go there with **To the st
 
 - **Same house:** nothing to do, the host's page shows the right address.
 - **Over the internet, easiest:** everybody installs the same virtual network, such as Tailscale, before the host presses **Host a race**. The page then shows that address.
-- **Over the internet, without that:** the host turns on **Use public IP** on the page and gives the others that address and the code. The router must also pass UDP port 27960 on to the host's PC (port forwarding); the page shows to which address. To find the public address, the mod asks a public STUN server of Google or Cloudflare, and only when you turn this on.
+- **Over the internet, without that:** the host turns on **Use public IP** in the settings of the page and gives the others that address and the code. The router must also pass UDP port 27960 on to the host's PC (port forwarding); the page shows to which address. To find the public address, the mod asks a public STUN server of Google or Cloudflare, and only when you turn this on.
 
 Only give the address and code to people you know.
 
 ## Try it alone
 
-Host a race and set **Test drivers** to 1, 2 or 3.
+Host a race and set **Test drivers** in the **Settings** to 1, 2 or 3.
 
 ## If something is off
 
@@ -90,6 +92,10 @@ The Wheel to Wheel page tells you. For that the mod reads one small file from th
 ## For developers
 
 `build.bat` builds the network library with the compilers that come with Windows, `test.bat` runs the checks, `package.bat` makes the zip, `setup` holds its installer. `src\Net.cs` is the network, `src\Bridge.cs` the link to the game, `src\InGame.cs` what the menu orders, `src\Door.il` how the game opens the library, `game\ACR W2W\Scripts` the part inside the game. UE4SS in `game\loader` is by its own authors, under the MIT License.
+
+## Thanks
+
+To [TechnoJaguar](https://github.com/TechnoJaguar), whose [fork of this mod](https://github.com/TechnoJaguar/acr-w2w-mod) found many of the problems fixed in 0.9.4.
 
 ## License
 

@@ -33,9 +33,9 @@ namespace W2W
             var s = new State(); s.Seq = r.ReadUInt32(); s.T = r.ReadDouble(); var f = new float[Count]; for (int i = 0; i < Count; i++) f[i] = r.ReadSingle(); s.Flags = r.ReadByte(); s.Live = r.ReadBytes(LiveSize); if (s.Live.Length < LiveSize) throw new EndOfStreamException(); s.Set(f); return s;
         }
         public void Set(float[] f) { X = f[0]; Y = f[1]; Z = f[2]; Pitch = f[3]; Yaw = f[4]; Roll = f[5]; Vx = f[6]; Vy = f[7]; Vz = f[8]; Ax = f[9]; Ay = f[10]; YawRate = f[11]; Steer = f[12]; S = f[13]; Rpm = f[14]; Gas = f[15]; Brake = f[16]; Lamps = f[17]; }
-        static bool Bad(float f) { return float.IsNaN(f) || Math.Abs(f) > 1e7f; }
+        static bool Bad(float f) { return float.IsNaN(f) || Math.Abs(f) > 1e7f; } static float Fit(float f, float a, float b) { return Bad(f) ? 0 : Math.Max(a, Math.Min(b, f)); }
         /// <summary>Numbers from another PC go straight into the game, so nonsense is dropped here.</summary>
-        public bool Sane() { if (Bad(Ax)) Ax = 0; if (Bad(Ay)) Ay = 0; if (Bad(YawRate)) YawRate = 0; if (Bad(Steer)) Steer = 0; if (Bad(S)) S = 0; if (Bad(Rpm)) Rpm = 0; if (Bad(Gas)) Gas = 0; if (Bad(Brake)) Brake = 0; if (Bad(Lamps)) Lamps = 0; /* a car isn't hidden because of its rev counter */ if (double.IsNaN(T) || double.IsInfinity(T)) return false; foreach (var f in Floats()) if (float.IsNaN(f) || Math.Abs(f) > 1e7f) return false; return Math.Abs(Vx) < 15000 && Math.Abs(Vy) < 15000 && Math.Abs(Vz) < 15000; }
+        public bool Sane() { Ax = Fit(Ax, -5000, 5000); Ay = Fit(Ay, -5000, 5000); YawRate = Fit(YawRate, -720, 720); Steer = Fit(Steer, -90, 90); if (Bad(S)) S = 0; Rpm = Fit(Rpm, 0, 25000); Gas = Fit(Gas, 0, 1); Brake = Fit(Brake, 0, 1); Lamps = Fit(Lamps, 0, 7); /* a car isn't hidden because of its rev counter */ if (double.IsNaN(T) || double.IsInfinity(T)) return false; foreach (var f in Floats()) if (float.IsNaN(f) || Math.Abs(f) > 1e7f) return false; return Math.Abs(Vx) < 15000 && Math.Abs(Vy) < 15000 && Math.Abs(Vz) < 15000; }
     }
 
     public enum Phase : byte { Lobby = 0, Countdown = 1, Racing = 2, Results = 3 }
@@ -51,7 +51,7 @@ namespace W2W
         public void Write(BinaryWriter w) { w.Write(Id); w.Write(Slot); w.Write(Name); w.Write(Car); w.Write(Stage); w.Write(OnStage); w.Write(Bot); w.Write(Ping); w.Write(Finish); foreach (var f in Splits) w.Write(f); w.Write(Damage); w.Write(Home); w.Write(Has); }
         public static Player Read(BinaryReader r)
         {
-            var p = new Player(); p.Id = r.ReadByte(); p.Slot = r.ReadByte(); p.Name = Text.Name(r.ReadString()); p.Car = Text.Id(r.ReadString()); p.Stage = Text.Id(r.ReadString()); p.OnStage = r.ReadBoolean(); p.Bot = r.ReadBoolean(); p.Ping = r.ReadSingle(); p.Finish = r.ReadDouble(); p.Splits = ReadSplits(r); p.Damage = ReadDamage(r); p.Home = r.ReadBoolean(); p.Has = r.ReadByte(); if (p.Has > Doubt) p.Has = 0; return p;
+            var p = new Player(); p.Id = r.ReadByte(); p.Slot = r.ReadByte(); p.Name = Text.Name(r.ReadString()); p.Car = Text.Id(r.ReadString()); p.Stage = Text.Id(r.ReadString()); p.OnStage = r.ReadBoolean(); p.Bot = r.ReadBoolean(); p.Ping = r.ReadSingle(); p.Finish = r.ReadDouble(); p.Splits = ReadSplits(r); p.Damage = ReadDamage(r); p.Home = r.ReadBoolean(); p.Has = r.ReadByte(); if (p.Has > Doubt) p.Has = 0; if (p.Slot >= Wire.Most) p.Slot = Wire.Most - 1; if (!(p.Ping >= 0 && p.Ping < 10000)) p.Ping = 0; if (!(p.Finish > 0 && p.Finish < 1e8)) p.Finish = -1; return p;
         }
     }
 
@@ -61,7 +61,7 @@ namespace W2W
         public void Write(BinaryWriter w) { w.Write(Seq); w.Write((byte)Phase); w.Write(Race); w.Write(Go); w.Write(Gap); w.Write(Stage); w.Write(Title); w.Write(Metres); w.Write(Weather); w.Write(Ready); w.Write(Thin); w.Write(Laps); w.Write((byte)Players.Count); foreach (var p in Players) p.Write(w); }
         public static Lobby Read(BinaryReader r)
         {
-            var l = new Lobby(); l.Seq = r.ReadUInt32(); l.Phase = (Phase)r.ReadByte(); l.Race = r.ReadUInt32(); l.Go = r.ReadDouble(); l.Gap = r.ReadSingle(); l.Stage = Text.Place(r.ReadString()); l.Title = Text.Title(r.ReadString()); l.Metres = r.ReadUInt16(); l.Weather = W2W.Weather.Clean(r.ReadString()); l.Ready = r.ReadBoolean(); l.Thin = r.ReadBoolean(); l.Laps = Lap(r.ReadByte()); int n = Math.Min((int)r.ReadByte(), Wire.Most); for (int i = 0; i < n; i++) l.Players.Add(Player.Read(r)); return l;
+            var l = new Lobby(); l.Seq = r.ReadUInt32(); l.Phase = (Phase)r.ReadByte(); l.Race = r.ReadUInt32(); l.Go = r.ReadDouble(); l.Gap = r.ReadSingle(); l.Stage = Text.Place(r.ReadString()); l.Title = Text.Title(r.ReadString()); l.Metres = r.ReadUInt16(); l.Weather = W2W.Weather.Clean(r.ReadString()); l.Ready = r.ReadBoolean(); l.Thin = r.ReadBoolean(); l.Laps = Lap(r.ReadByte()); int n = Math.Min((int)r.ReadByte(), Wire.Most); for (int i = 0; i < n; i++) l.Players.Add(Player.Read(r)); if (l.Phase > Phase.Results) l.Phase = Phase.Lobby; if (!(l.Gap >= 0 && l.Gap <= 120)) l.Gap = 0; if (!(Math.Abs(l.Go) < 1e12)) throw new InvalidDataException(); return l;
         }
         public const int MostLaps = 20; public static byte Lap(int n) { return (byte)Math.Max(1, Math.Min(MostLaps, n)); }
         public Player Of(int id) { return Players.FirstOrDefault(p => p.Id == id); }
@@ -123,9 +123,9 @@ namespace W2W
     /// <summary>The host. Passes every car on to the others at once and runs the race.</summary>
     public class Server : IDisposable
     {
-        class Seat { public Player P; public EndPoint At; public string Asked; public uint Token, Nonce, Seq, InfoSeq; public double Seen, Pinged = -1, In = -1, Off, OffSince = -1; public bool Spoke; public byte Has; public ushort Of; /* what it said about having which stage */ }
+        class Seat { public Player P; public EndPoint At; public string Asked; public uint Token, Nonce, Seq, InfoSeq; public double Seen, Pinged = -1, In = -1, Off, OffSince = -1, Moved; public float Far; /* how far along the road it was when it last got on, and when that was */ public bool Spoke; public byte Has; public ushort Of; /* what it said about having which stage */ }
         public const double Silent = 8000, Kept = 30000; // ms without a word: from then on nobody waits for this player; and from then on the seat is free. A game that loads or a line that breaks comes back to its own seat
-        public double Patience = 120000; /* so long after the last car is in the results come, wherever the cars are */ uint _states;
+        public double Patience = 120000; /* so long after the last car is in the results come, wherever the cars are */ public double Still = 60000; /* and a car that has not got 50 m further for so long isn't waited for, once somebody is in. Its time still counts when it comes */ uint _states;
         readonly Socket _s; readonly Thread _t; volatile bool _stop; readonly object _lock = new object(); readonly List<Seat> _seats = new List<Seat>(); readonly Lobby _l = new Lobby(); double _next, _together = -1;
         public readonly string Code; bool _there; public float Gap; public bool Thin; public int Laps = 3; public int Order; /* the grid: 0 last race's result, 1 by lot, 2 as the host puts them */ readonly Random _lot = new Random(); public bool Auto = true; public double Lead = 12000; public readonly int Port;
         public Server(int port, string code)
@@ -190,7 +190,7 @@ namespace W2W
                     if (_seats.Count >= Wire.Most) { var gone = _seats.Where(x => Clock.Ms - x.Seen > Silent).OrderBy(x => x.Seen).FirstOrDefault(); if (gone != null) _seats.Remove(gone); }
                     if (_seats.Count >= Wire.Most) { Refuse(from, "The race is full: " + Wire.Most + " cars at most."); return; }
                     byte id = 0; while (_seats.Any(x => x.P.Id == id)) id++; var free = name; for (int i = 2; _seats.Any(x => x.P.Name == free); i++) free = Text.Name(name.Length > 18 ? name.Substring(0, 18) : name) + " " + i;
-                    seat = new Seat { At = from, Asked = name, Nonce = nonce, Token = Wire.Random(), P = new Player { Id = id, Name = free, Bot = bot, Slot = Free() } }; _seats.Add(seat);
+                    seat = new Seat { Moved = Clock.Ms, At = from, Asked = name, Nonce = nonce, Token = Wire.Random(), P = new Player { Id = id, Name = free, Bot = bot, Slot = Free() } }; _seats.Add(seat);
                 }
                 seat.Seen = Clock.Ms; Send(Wire.Pack(Wire.Kind.Welcome, w => { w.Write(nonce); w.Write(seat.P.Id); w.Write(seat.Token); }), from); return;
             }
@@ -200,7 +200,7 @@ namespace W2W
                 case Wire.Kind.Ping: { var t = r.ReadDouble(); var ping = r.ReadSingle(); if (t > me.Pinged) { me.Pinged = t; me.At = from; } /* a router may give a player a new port in the middle of a race */ me.P.Ping = ping >= 0 && ping < 10000 ? ping : 0; Send(Wire.Pack(Wire.Kind.Pong, w => { w.Write(t); w.Write(Clock.Ms); }), from); break; }
                 case Wire.Kind.State:
                     {
-                        var s = State.Read(r); if (!s.Sane() || (me.Seq != 0 && (int)(s.Seq - me.Seq) <= 0)) return; me.Seq = s.Seq; s.T = Timed(me, s.T); s.Seq = ++_states; // counted here: whoever gets this player's number next goes on from there
+                        var s = State.Read(r); if (!s.Sane() || (me.Seq != 0 && (int)(s.Seq - me.Seq) <= 0)) return; me.Seq = s.Seq; if (Math.Abs(s.S - me.Far) > 5000) { me.Far = s.S; me.Moved = Clock.Ms; } s.T = Timed(me, s.T); s.Seq = ++_states; // counted here: whoever gets this player's number next goes on from there
                         var o = Wire.Pack(Wire.Kind.State, w => { w.Write(me.P.Id); s.Write(w); }); foreach (var x in _seats) if (x != me) Send(o, x.At); break;
                     }
                 case Wire.Kind.Info:
@@ -243,7 +243,7 @@ namespace W2W
         /// <summary>Everybody to the grid. The order: last race's finishers first, in their order; at first by who joined. Or by lot, or as the host wants it.</summary>
         void Begin()
         {
-            byte i = 0; var order = Order; foreach (var x in _seats.OrderBy(x => x.P.Out).ThenBy(x => order == 1 ? _lot.NextDouble() : order == 2 || x.P.Finish < 0 ? (order == 2 ? 0 : double.MaxValue) : x.P.Finish).ThenBy(x => x.P.Slot).ToList()) { x.P.Slot = i++; Fresh(x.P); }
+            byte i = 0; var order = Order; foreach (var x in _seats.OrderBy(x => x.P.Out).ThenBy(x => order == 1 ? _lot.NextDouble() : order == 2 || x.P.Finish < 0 ? (order == 2 ? 0 : double.MaxValue) : x.P.Finish).ThenBy(x => x.P.Slot).ToList()) { x.P.Slot = i++; Fresh(x.P); x.Moved = Clock.Ms + Lead + x.P.Slot * Gap * 1000; /* nobody stands still before their own start */ }
             _l.Race++; _l.Gap = Gap; _l.Go = Clock.Ms + Lead; _l.Phase = Phase.Countdown; Tell();
         }
         public void Start() { lock (_lock) if (_seats.Count > 0) Begin(); }
@@ -259,7 +259,7 @@ namespace W2W
         {
             var now = Clock.Ms; _seats.RemoveAll(x => now - x.Seen > (x.Spoke ? Kept : 3000)); foreach (var x in _seats) if (now - x.Seen > Silent) x.P.OnStage = false; var here = _seats.Where(x => now - x.Seen <= Silent && !x.P.Out).ToList();
             var there = here.Any(x => x.P.Id == 0 && x.P.OnStage); if (there && _l.Stage != "") _l.Ready = true; else if (_there && !there) _l.Ready = false; _there = there; /* back in the menu the host may pick another one */ if (_l.Phase == Phase.Countdown && now >= _l.Go) _l.Phase = Phase.Racing;
-            if (_l.Phase == Phase.Racing && here.Count > 0 && here.All(x => x.P.Finish > 0) && (here.All(x => x.P.Home || !x.P.OnStage) || now - here.Max(x => x.In) > Patience)) _l.Phase = Phase.Results; // all are in, and at the marshal or back in the menu
+            var done = here.Where(x => x.P.Finish > 0).ToList(); if (_l.Phase == Phase.Racing && done.Count > 0 && here.All(x => x.P.Finish > 0 || now - x.Moved > Still) && (done.All(x => x.P.Home || !x.P.OnStage) || now - done.Max(x => x.In) > Patience)) _l.Phase = Phase.Results; // all who still drive are in, and at the marshal or back in the menu
             if (_l.Phase != Phase.Lobby && _seats.All(x => !x.P.OnStage)) { _l.Phase = Phase.Lobby; _together = -1; foreach (var x in _seats) Fresh(x.P); } // all went back to the menu
             if (_l.Phase == Phase.Lobby && Auto && _seats.Count(x => !x.P.Out) > 1 && WaitingFor() == "") { if (_together < 0) _together = now; else if (now - _together > 3000) Begin(); } else if (_l.Phase == Phase.Lobby) _together = -1;
             Tell();

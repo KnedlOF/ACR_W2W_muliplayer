@@ -1,13 +1,13 @@
 -- Where another player's car is right now. What arrives is a little old, so it is driven on from there: with its speed, its acceleration and
 -- its turning. When the next news says it was a bit different, the car glides over instead of jumping.
 -- And what a hit from your car does to it is shown at once (`M.kick`, contact.lua): their own news about it is still on its way.
-local M = { GLIDE = 0.16, AHEAD = 0.30, FADE = 0.50, JUMP = 1500, SKEW = 0.02, WAIT = 0.25, BIG = 120, FELT = 60 } -- after AHEAD seconds without news the car rolls out within FADE seconds, instead of stopping dead
+local M = { GLIDE = 0.16, AHEAD = 0.30, EVEN = 0.20, FADE = 0.50, JUMP = 1500, SKEW = 0.02, WAIT = 0.25, BIG = 120, FELT = 60 } -- for AHEAD seconds without news the car goes on as it was driven, then for EVEN seconds at an even speed, and then it rolls out within FADE seconds, instead of stopping dead. Contact.cs has the same
 local function turn(a) return (a + 180) % 360 - 180 end
 local KEYS = { "x", "y", "z", "pitch", "yaw", "roll" }
 
 -- s: seq t x y z pitch yaw roll vx vy vz ax ay yr (cm, degrees, seconds); returns a new table for the moment t
 function M.ahead(s, t)
-    local d = math.max(-0.1, math.min(M.AHEAD, t - s.t)); local h = 0.5 * d * d; local over = math.max(0, math.min(M.FADE, t - s.t - M.AHEAD)); local left = 1 - over / M.FADE; local more = over * (1 + left) / 2
+    local d = math.max(-0.1, math.min(M.AHEAD, t - s.t)); local h = 0.5 * d * d; local even = math.max(0, math.min(M.EVEN, t - s.t - M.AHEAD)); local over = math.max(0, math.min(M.FADE, t - s.t - M.AHEAD - M.EVEN)); local left = 1 - over / M.FADE; local more = even + over * (1 + left) / 2
     local vx, vy = s.vx + s.ax * d, s.vy + s.ay * d; return { x = s.x + s.vx * d + s.ax * h + vx * more, y = s.y + s.vy * d + s.ay * h + vy * more, z = s.z + s.vz * (d + more), pitch = s.pitch, yaw = s.yaw + s.yr * d, roll = s.roll, vx = vx * left, vy = vy * left, vz = s.vz * left, yr = s.yr * left }
 end
 
@@ -41,7 +41,7 @@ function M.push(o, s, now)
         local p = kicked(o, M.ahead(s, now), now); shown.x = shown.x - o.side[1]; shown.y = shown.y - o.side[2]; local by = math.abs(shown.x - p.x) + math.abs(shown.y - p.y) + math.abs(shown.z - p.z); local far = by > M.JUMP; if by > 450 then o.jumped = now end
         for _, k in ipairs(KEYS) do local d = shown[k] - p[k]; if k == "pitch" or k == "yaw" or k == "roll" then d = turn(d) end; o.off[k] = far and 0 or d end
         o.at = now
-    elseif not was then o.jumped = now end
+    elseif not was or s.t - was.t > 3 then o.jumped = now end -- the first news, or the first after a long silence: not solid for a moment
     o.last = s
 end
 

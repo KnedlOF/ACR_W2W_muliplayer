@@ -2,7 +2,7 @@
 -- one impulse where they meet, with the true weights, friction along the side, and a turn when the hit is off the middle. Every PC does its own car's half, at the same moment; what
 -- the other half does to them is shown at once (motion.lua) and replaced by their own news. src/Contact.cs has the same sums for the test drivers.
 local M = require("motion")
-local C = { BOUNCE = 0.15, RUB = 0.4, NEAR = 1100, HIGH = 110, ROUND = 0.8, APART = 100, PULL = 3, TURN = false, ASK = 2.17 } -- TURN: may the car be turned by hand? All PCs need the same. ROUND: how easily a car turns, against a box of its size
+local C = { BOUNCE = 0.15, RUB = 0.4, NEAR = 1100, HIGH = 110, ROUND = 0.8, APART = 100, PULL = 3, TURN = false, ASK = 2.17, SPREAD = 0.12, STROKE = 110, BACK = 250, OUT = 600 } -- BACK, OUT: how fast at most a car shown beside its place goes back there, and is put aside, cm/s. TURN: may the car be turned by hand? All PCs need the same. ROUND: how easily a car turns, against a box of its size
 local CUT_X, CUT_Y = 28, 36 -- the corners of a car are no corners
 local PLAIN = { x = 88, y = 217, m = 1150 }
 local function ok(o) return o ~= nil and o:IsValid() end
@@ -47,18 +47,20 @@ function C.hit(A, B, x, y, nx, ny, apart)
 end
 
 -- One pair, once per picture. A: you, and what all of this changes; B: them, as reckoned now (without c.side); o: their motion; k: what is kept of the pair. Gives how hard it was, where, which way, and whether they touch
+local soft -- until then a hard hit is still coming in: the cars sink into each other a little meanwhile, and that is no reason to push them apart as well
 function C.pair(A, B, o, k, now, dt, calm)
-    local side = o.side; local left = math.exp(-dt / 0.2); side[1] = side[1] * left; side[2] = side[2] * left; if side[1] * side[1] + side[2] * side[2] < 0.01 then side[1] = 0; side[2] = 0 end
+    local side = o.side; local left = math.exp(-dt / 0.2); local far = math.sqrt(side[1] * side[1] + side[2] * side[2]); if far * (1 - left) > C.BACK * dt then left = 1 - C.BACK * dt / far end; side[1] = side[1] * left; side[2] = side[2] * left; if side[1] * side[1] + side[2] * side[2] < 0.01 then side[1] = 0; side[2] = 0 end
     B.x = B.x + side[1]; B.y = B.y + side[2]; local j = o.jolt; if j and now - j[1] > 0.3 then o.jolt = nil; j = nil end
+    k.fast = math.max(math.sqrt((A.vx - B.vx) ^ 2 + (A.vy - B.vy) ^ 2) + 150 * math.abs(A.w - B.w), (k.fast or 0) * math.exp(-dt / 0.5)) -- how fast they came at each other, a moment ago too: what is heard of them goes on with that for a while
     local deep, nx, ny = C.meet(A, B); local news = now - o.last.t < 0.6; if calm or not news or o.jumped and now - o.jumped < 0.6 and now >= o.jumped then k.ghost = true end
-    if k.ghost then if deep < -5 and not calm and news and not (o.jumped and now - o.jumped < 0.6) then k.ghost = nil else side[1] = 0; side[2] = 0; return end end -- somebody was put down in somebody else, or was not heard of: they pass through each other until they are clear
+    if k.ghost then if deep < -5 and not calm and news and not (o.jumped and now - o.jumped < 0.6) then k.ghost = nil else return end end -- somebody was put down in somebody else, or was not heard of: they pass through each other until they are clear
     local first = now - (k.at or -9) > 0.3; local struck = j and first and j[2] * nx + j[3] * ny > 0 -- they have felt a hit before you did: then you have had it too
     if deep <= 0 and not (struck and deep > -80) then return end
-    local close = (A.vx - B.vx) * nx + (A.vy - B.vy) * ny; if first and deep > 100 + math.max(0, close) * dt * 2 then k.ghost = true; side[1] = 0; side[2] = 0; return end
+    local close = (A.vx - B.vx) * nx + (A.vy - B.vy) * ny; if first and deep > 100 + math.max(0, close) * dt * 2 then k.ghost = true; return end
     if struck then B.vx = B.vx - j[2]; B.vy = B.vy - j[3]; B.w = B.w - math.rad(j[4]); o.jolt = nil end
-    local sx, sy = 0, 0; if deep > 0 then side[1] = side[1] + nx * deep; side[2] = side[2] + ny * deep else sx = -nx * (2 - deep); sy = -ny * (2 - deep) end -- never shown in each other
+    local sx, sy = 0, 0; if deep > 0 then local step = math.min(deep, (k.fast * 1.5 + C.OUT) * dt); side[1] = side[1] + nx * step; side[2] = side[2] + ny * step else sx = -nx * (2 - deep); sy = -ny * (2 - deep) end -- hardly ever shown in each other; but at a corner the way out can be half a metre all of a sudden, and nobody should see that as a jump
     local x, y = C.spot(A, B, sx, sy); if not x then x = A.x + nx * 80; y = A.y + ny * 80 end; local off = math.sqrt(side[1] * side[1] + side[2] * side[2])
-    local d, hard, rub = C.hit(A, B, x, y, nx, ny, not struck and off > 3 and math.min(C.APART, off * C.PULL) or 0); if deep > 0 or d then k.at = now end; if not d then return nil, x, y, nx, ny, deep > 0 end
+    local d, hard, rub = C.hit(A, B, x, y, nx, ny, not struck and off > 3 and not (soft and now < soft and soft - now < 1) and math.min(C.APART, off * C.PULL) or 0); if deep > 0 or d then k.at = now end; if not d then return nil, x, y, nx, ny, deep > 0 end
     local big = math.sqrt(d[1] * d[1] + d[2] * d[2]); if big ~= big or big > 4000 then return end
     A.vx = A.vx + d[1]; A.vy = A.vy + d[2]; A.w = A.w + d[3]; if not struck then M.kick(o, now, d[4], d[5], math.deg(d[6])) end; return hard, x, y, nx, ny, true
 end
@@ -70,14 +72,21 @@ local function body(car) -- how big and how heavy a car is, from the game
 end
 -- What was given to the car just now is not in what the game says of it for two pictures: its physics runs beside them. main.lua asks here how fast your car really is
 function C.speed(x, y, now)
-    local q = own.given; if not q or #q == 0 then own.told = { x, y }; return x, y end; local was = own.told or { x, y }; own.told = { x, y }; local jx, jy = x - was[1], y - was[2]; local sx, sy = 0, 0; local i = 1
-    while i <= #q do local g = q[i]; local size = g[1] * g[1] + g[2] * g[2]; if now > g[3] then g[4] = g[4] + 1 end; local gone = now < g[3] or now - g[3] > 0.12 or g[4] >= (size > 3600 and 4 or 2)
-        if not gone and size > 3600 and jx * g[1] + jy * g[2] > 0.5 * size then gone = true; jx = jx - g[1]; jy = jy - g[2] end -- there it is
+    local q = own.given or {}; if #q == 0 and not own.rest then own.told = { x, y }; own.base = own.told; return x, y end; local was = own.told or { x, y }; own.told = { x, y }; local jx, jy = x - was[1], y - was[2]; local sx, sy = 0, 0; local i = 1
+    while i <= #q do local g = q[i]; local size = g[1] * g[1] + g[2] * g[2]; local big = g[5] or size > 3600; if now > g[3] then g[4] = g[4] + 1 end; local gone = now < g[3] or now - g[3] > 0.12 or g[4] >= (big and 4 or 2)
+        if not gone and big and jx * g[1] + jy * g[2] > 0.5 * size then gone = true; jx = jx - g[1]; jy = jy - g[2] end -- there it is
         if gone then table.remove(q, i) else sx = sx + g[1]; sy = sy + g[2]; i = i + 1 end end
-    return x + sx, y + sy
+    own.base = { x + sx, y + sy }; local r = own.rest; if r then return x + sx + r[1], y + sy + r[2] end; return x + sx, y + sy
 end
-function C.push(pawn, n, x, y) -- the new speed goes to the car. The game takes only 46 to 49 hundredths of a change, at any fps: so it is asked for that much more
-    local q = own.given or {}; own.given = q; q[#q + 1] = { x, y, n.t, 0 }; pawn:SetVelocityCMS({ X = n.vx + x * C.ASK, Y = n.vy + y * C.ASK, Z = n.vz }); n.vx = n.vx + x; n.vy = n.vy + y
+function C.push(pawn, n, x, y, slice) -- slice: a part of a hard hit. the new speed goes to the car. The game takes only 46 to 49 hundredths of a change, at any fps: so it is asked for that much more
+    local q = own.given or {}; own.given = q; q[#q + 1] = { x, y, n.t, 0, slice }; local b = own.base or { n.vx, n.vy }; pawn:SetVelocityCMS({ X = b[1] + x * C.ASK, Y = b[2] + y * C.ASK, Z = n.vz }); own.base = { b[1] + x, b[2] + y }
+end
+-- A hard hit doesn't come at a stroke: no car takes one so, and a motion seat kicked. It is reckoned with in full at once, here and in what the others hear, and the car gets it within SPREAD seconds.
+-- Leaning and pushing (up to STROKE, cm/s) goes to the car at once, otherwise two cars beside each other would sink into each other
+function C.take(pawn, n, x, y, dt) -- x, y: what has come just now
+    local slice; n.vx = n.vx + x; n.vy = n.vy + y; local r = own.rest; if x * x + y * y > C.STROKE ^ 2 then r = r or { 0, 0 }; own.rest = r; r[1] = r[1] + x; r[2] = r[2] + y; r[3] = C.SPREAD; soft = n.t + C.SPREAD + 0.15; x = 0; y = 0 end
+    if r then local k = r[3] > dt and dt / r[3] or 1; local gx, gy = r[1] * k, r[2] * k; r[1] = r[1] - gx; r[2] = r[2] - gy; r[3] = r[3] - dt; if k == 1 then own.rest = nil end; x = x + gx; y = y + gy; slice = true end
+    if x ~= 0 or y ~= 0 then C.push(pawn, n, x, y, slice) end
 end
 function C.turn(pawn, n, dt) -- and the turn: the car is turned by hand, a little every picture, until its tyres have caught it
     if not C.TURN or own.spin == 0 then return end; local by = own.spin * dt; own.spin = own.spin * math.exp(-dt / 0.35); if math.abs(own.spin) < 1 then own.spin = 0 end
@@ -103,14 +112,17 @@ function C.scrape(pawn, A, x, y, fast, now) -- fast: nil when nothing rubs
     if fast and fast > 100 then if not scrape or not ok(scrape.o) then local o = play(pawn, "DraggedCollisionEvent", A, x, y); if not o then return end; scrape = { o = o } end; scrape.till = now + 0.15; local v = clamp(fast / 1000, 0.15, 0.8); if math.abs(v - (scrape.v or 0)) > 0.05 then scrape.v = v; scrape.o:SetVolume(v) end
     elseif scrape and (now > scrape.till or now < scrape.till - 1) then if ok(scrape.o) then scrape.o:Stop() end; scrape = nil end
 end
-function C.stop() if scrape then pcall(function() if ok(scrape.o) then scrape.o:Stop() end end); scrape = nil end; own.given = nil; own.spin = 0; own.calm = nil; own.was = nil end -- the race is left
+function C.stop() if scrape then pcall(function() if ok(scrape.o) then scrape.o:Stop() end end); scrape = nil end; own.given = nil; own.rest = nil; own.spin = 0; own.calm = nil; own.was = nil end -- the race is left
 
 -- Every picture, before the cars are placed. n: your car (main.lua's sample), off: it is held or being put somewhere
 local A, B = {}, {}; local pairs_of = setmetatable({}, { __mode = "k" }); local failed = {}
 local function careful(f, ...) if failed[f] then return end; local good, e = pcall(f, ...); if not good then failed[f] = true; print("[ACR W2W] contact: " .. tostring(e) .. "\n") end end
+-- a car no longer beside yours (far, or well above or below) glides back to its own place: put there at once it jumped by up to 1.75 m
+local function let_go(s, dt) local d = math.sqrt(s[1] * s[1] + s[2] * s[2]); if d < 0.5 or dt > 0.3 then s[1] = 0; s[2] = 0; return end; if dt > 0 then local k = math.max(math.exp(-dt / 0.2), 1 - C.BACK * dt / d); s[1] = s[1] * k; s[2] = s[2] * k end end
+C.let_go = let_go
 function C.step(pawn, n, others, now, dt, off)
-    local w = own.was; if w and w.of == pawn and (math.abs(n.x - w.x) + math.abs(n.y - w.y) > 250 + 2 * dt * (math.abs(n.vx) + math.abs(n.vy))) then own.calm = now end; if not w or w.of ~= pawn then own.calm = now; own.b = body(pawn); own.given = nil; own.spin = 0; w = { of = pawn }; own.was = w end; w.x = n.x; w.y = n.y
-    if off then own.calm = now; own.spin = 0 end; if own.calm and (now - own.calm > 0.6 or now < own.calm) then own.calm = nil end; local calm = own.calm ~= nil; if dt <= 0 or math.abs(n.pitch) > 80 then return end
+    local w = own.was; if w and w.of == pawn and (math.abs(n.x - w.x) + math.abs(n.y - w.y) > 250 + 2 * dt * (math.abs(n.vx) + math.abs(n.vy))) then own.calm = now; own.rest = nil end; if not w or w.of ~= pawn then own.calm = now; own.b = body(pawn); own.given = nil; own.rest = nil; own.spin = 0; w = { of = pawn }; own.was = w end; w.x = n.x; w.y = n.y
+    if off then own.calm = now; own.spin = 0; own.rest = nil end; if own.calm and (now - own.calm > 0.6 or now < own.calm) then own.calm = nil end; local calm = own.calm ~= nil; if dt <= 0 or math.abs(n.pitch) > 80 then own.rest = nil; return end
     own.late = own.late + (own.spin - own.late) * math.min(1, dt * 20); A.x = n.x; A.y = n.y; A.yaw = n.yaw; A.vx = n.vx; A.vy = n.vy; A.w = math.rad(n.yr + own.spin - own.late); A.b = own.b; local vx, vy, turning = A.vx, A.vy, A.w; local rubs, rx, ry
     for _, c in pairs(others) do local o = c.motion; if c.pivot and c.pos and not c.gone and o and o.last and math.abs(c.pos.X - n.x) < C.NEAR and math.abs(c.pos.Y - n.y) < C.NEAR and math.abs(c.pos.Z - n.z) < C.HIGH * 2 then
             local at = n.at or now; local p = M.at(o, at); if p and math.abs(p.x - o.side[1] - n.x) + math.abs(p.y - o.side[2] - n.y) < 900 and math.abs(p.z - n.z) < C.HIGH and math.abs(p.vx) < 12000 and math.abs(p.vy) < 12000 then
@@ -118,10 +130,11 @@ function C.step(pawn, n, others, now, dt, off)
                 B.x = p.x - o.side[1]; B.y = p.y - o.side[2]; B.yaw = p.yaw; B.vx = p.vx; B.vy = p.vy; B.w = math.rad(clamp(p.yr, -400, 400)); B.b = c.body
                 local hard, x, y, nx, ny, touching = C.pair(A, B, o, k, at, dt, calm); if touching then rubs = math.max(rubs or 0, math.abs((B.vx - A.vx) * -ny + (B.vy - A.vy) * nx)); rx = x; ry = y end
                 if hard and hard > 60 then careful(C.bang, pawn, A, x, y, hard, now); if hard > 200 then careful(C.dent, pawn, A, x, y, nx, ny, hard) end end
-            else o.side[1] = 0; o.side[2] = 0 end
-        elseif o and o.side and (o.side[1] ~= 0 or o.side[2] ~= 0) then o.side[1] = 0; o.side[2] = 0 end end
+            else let_go(o.side, dt) end
+        elseif o and o.side and (o.side[1] ~= 0 or o.side[2] ~= 0) then let_go(o.side, dt) end end
     if rubs or scrape then careful(C.scrape, pawn, A, rx or n.x, ry or n.y, rubs, now) end
-    if A.vx ~= vx or A.vy ~= vy then local x, y = A.vx - vx, A.vy - vy; C.push(pawn, n, x, y); if n.ax and x * x + y * y < 3600 then local k = math.min(1, dt * 20) / dt; n.ax = clamp(n.ax + x * k, -2500, 2500); n.ay = clamp(n.ay + y * k, -2500, 2500) end end; -- steady pushing is an acceleration like any other, a hit is not
+    if A.vx ~= vx or A.vy ~= vy then local x, y = A.vx - vx, A.vy - vy; C.take(pawn, n, x, y, dt); if n.ax and x * x + y * y < 3600 then local k = math.min(1, dt * 20) / dt; n.ax = clamp(n.ax + x * k, -2500, 2500); n.ay = clamp(n.ay + y * k, -2500, 2500) end end; -- steady pushing is an acceleration like any other, a hit is not
+    if A.vx == vx and A.vy == vy and own.rest then C.take(pawn, n, 0, 0, dt) end
     if A.w ~= turning then local d = math.deg(A.w - turning); if C.TURN then own.spin = clamp(own.spin + d, -300, 300); own.late = own.late + d; n.yr = n.yr + d end end; C.turn(pawn, n, dt)
 end
 return C

@@ -66,7 +66,8 @@ local function beat(pc, dt)
     if o and dt > 0 then mine[5] = M.beat(o[5], l.X - o[1], l.Y - o[2], (v.X + o[3]) / 2, (v.Y + o[4]) / 2, dt) elseif o then mine[5] = o[5] end; return mine[5]
 end
 function R.step(others, now, dt, pc, hands)
-    local m = manager(now); if not m then return end; cars = others; hide = hands.away; fresh = fresh + 1; dt = math.min(dt, 0.1); local t, still = m:GetTime(), m:IsPaused(); local speed = still and 0 or m:GetTimeMultiplier() * (m:IsRewindMode() and -1 or 1); local eye = pc.PlayerCameraManager:GetCameraLocation(); if speed >= 0 and speed <= 2 then local good, e = pcall(beat, pc, dt * speed); if good then t = t + e end else mine = nil end
+    local m = manager(now); if not m then return end; cars = others; hide = hands.away; fresh = fresh + 1; dt = math.min(dt, 0.1); local t, still = m:GetTime(), m:IsPaused(); local speed = still and 0 or m:GetTimeMultiplier() * (m:IsRewindMode() and -1 or 1); local eye = pc.PlayerCameraManager:GetCameraLocation(); local went = t - (R.was or t); R.was = t; if went <= 0 or went > 0.1 then went = dt * speed end -- by the replay's own time: the mod's clock knows whole milliseconds only
+    if speed >= 0 and speed <= 2 then local good, e = pcall(beat, pc, went); if good then t = t + e end else mine = nil end
     for id, c in pairs(tape) do
         local o = others[id]; if o and o.car ~= c.car then o = nil end; local s = pose(c, t, speed)
         if o and ok(o.actor) and o.pivot then if not o.taped then o.taped = true; o.motion = M.new(); o.damage = nil end; o.name = c.name; o.slot = c.slot; o.heard = now

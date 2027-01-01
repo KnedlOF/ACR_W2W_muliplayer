@@ -1,11 +1,14 @@
 -- ACR W2W, the part inside Assetto Corsa Rally: shows the other players' cars on your stage and runs the start.
 -- The network runs in the library in the net folder, inside the game too; both talk through small files in the link folder. No game file is changed.
 -- It only does something in Free Practice, offline, while you are in a race of the Wheel to Wheel page: nothing it does can reach the game's own leaderboards or lobbies.
-local U = require("UEHelpers"); local M = require("motion"); local contact, loading, course = require("contact"), require("loading"), require("course"); local N, F = require("notes"), require("finish"); local tape, scars, dust = require("replay"), require("damage"), require("dust"); local life, names = require("life"), require("tags")
+local U = require("UEHelpers"); local M = require("motion"); local contact, loading, course = require("contact"), require("loading"), require("course"); local N, F = require("notes"), require("finish"); local tape, scars, dust = require("replay"), require("damage"), require("dust"); local life, names, lamps = require("life"), require("tags"), require("lamps")
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*[/\\])") or ""
 local function log(s) print("[ACR W2W] " .. tostring(s) .. "\n") end
 local link = here .. "../link/"
-do local door, e = package.loadlib((here .. "../net/W2WDoor.dll"):gsub("/", "\\"), "start"); if not door then log("the net folder is missing or blocked: " .. tostring(e)); return end; door() end
+local why -- the network part didn't start: the page has to say so, and not show what stood there the last time
+do local net = (here .. "../net/"):gsub("/", "\\"); os.remove(net .. "why.txt"); os.remove(link .. "ui.txt"); local door, e = package.loadlib(net .. "W2WDoor.dll", "start")
+    if door then door(); local f = io.open(net .. "why.txt", "r"); if f then why = f:read("a"); f:close() end else why = "W2WDoor.dll is missing or blocked: " .. tostring(e) end
+    if why then why = why:gsub("%s+", " "):sub(1, 600); log("the network part didn't start: " .. why) end end
 
 local G, K, KM = StaticFindObject("/Script/Engine.Default__GameplayStatics"), StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"), StaticFindObject("/Script/Engine.Default__KismetMathLibrary")
 local function ok(o) return o and o:IsValid() or false end
@@ -36,7 +39,7 @@ local function tell(now, on, begin, race, finish, stage, car, f, damage, home, l
     local b = string.pack("<I4dBI4I4dc64c64" .. ("f"):rep(24), out_seq, now, on and 1 or 0, begin, race, finish, z(stage, 64), z(car, 64), table.unpack(f)); b = b .. (damage or ("\0"):rep(32)) .. string.char(home and 1 or 0) .. (live or ("\0"):rep(20)); b = b .. ("\0"):rep(348 - #b) .. string.pack("<I4", out_seq)
     out:seek("set", 0); out:write(b); out:flush()
 end
-local menu = require("menu")(link, log, try, live)
+local menu = require("menu")(link, log, try, live, why)
 local ZERO = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1 }
 
 -- ------------------------------------------------------------------ the stage
@@ -83,13 +86,13 @@ local WHEELS = { "LF", "RF", "LR", "RR" }
 local UNSEEN = { "SplineTracker", "Respawn", "CarInputController", "VRChaseCameraSpringArmFar", "VRChaseCameraSpringArmNear", "GaugeCockpit", "CockpitLighting" } -- of no use in somebody else's car
 local FINE = { "CarFX", "VehicleFXMaskZone", "FrontWindshieldComponent", "RearWindShieldComponent", "LeftSideWindShieldComponent", "RightSideWindShieldComponent", "Wipers" } -- can't be seen from far away
 local CREW = { "Driver", "CoDriver", "Pacenotes", "DriverAnimations", "CoDriverAnimations" } -- once they sit they stay as they are; and all that hangs on them
-local SKY, NEST, DEEP = 2000000, 5000, 1500000 -- how high the bodies are, cm; how far apart; how far one may fall before it is put up again (that takes minutes)
+local SKY, NEST = 2000000, 5000 -- how high the bodies wait, cm, and how far apart: what you see of the car is put on the road by itself
 local Snd = StaticFindObject("/Script/FMODStudio.Default__FMODBlueprintStatics"); local NONE = FName("None"); local RPM, LOAD = FName("rpmEngine"), FName("loadEngine")
 local others, me, last = {}, {}, 0 -- by player id; you; the time of the last picture
 local function turn(a) return (a + 180) % 360 - 180 end
 -- No car is ever destroyed while the stage is there. The game numbers its cars, gives a destroyed car's number to the next one, and still finds the old car under it: that crashed the game. So a car nobody needs waits unseen for the next player with the same car.
 local quiet, spare, nests = 0, 0, 0 -- no car is made before this moment; and a number for cars that wait
-local function forget(c) c.actor = nil; c.sound = nil; c.high = nil; c.pivot = nil; c.pos = nil end
+local function forget(c) for _, k in ipairs({ "actor", "sound", "high", "pivot", "pos", "soft", "good", "at", "arms", "looked", "lamps", "stop", "back", "tries", "scars", "scarred", "shade", "shown", "gone" }) do c[k] = nil end; c.wheels = {} end -- all of it: the next one is made from the beginning
 local function ticks(a, list, on) for _, k in ipairs(list) do pcall(function() if ok(a[k]) then a[k]:SetComponentTickEnabled(on) end end) end end
 -- The car keeps an empty part where its shape was. With nothing there the game crashed when the car touched something or came to a marshal's tape: it asks that part whose shape it is.
 local function empty_shape(a) local m = a.p_mesh_colliders_manager; if not ok(m) then return end; local new = StaticConstructObject(m:GetClass(), a); m:K2_DestroyComponent(a); a.p_mesh_colliders_manager = new end
@@ -104,38 +107,12 @@ local function spawn(c, p)
     nests = nests + 1; c.top = p.z + SKY + nests * NEST; local t = { Translation = { X = p.x, Y = p.y, Z = c.top }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Scale3D = { X = 1, Y = 1, Z = 1 } }; local a = G:BeginDeferredActorSpawnFromClass(U.GetWorld(), class, t, 1, nil, 0); if not ok(a) then c.failed = 5; return end
     -- not solid for the game's car physics: that threw cars into the air at the lightest touch. Contact is done in `touch`
     try("shape", function() a.p_box_colliders_manager.BoxCollidersParameters:Empty() end) -- the other half goes in `show`: the game needs it while the car is made
-    a.bInitializePhysics = true; a.AutoPossessAI = 0; a.AutoPossessPlayer = 0; G:FinishSpawningActor(a, t, 0); a:SetActorEnableCollision(false); a:SetActorHiddenInGame(true); ticks(a, UNSEEN, false) -- the physics has its own collisions
+    a.bInitializePhysics = false; --[[ see seats.lua ]] a.AutoPossessAI = 0; a.AutoPossessPlayer = 0; G:FinishSpawningActor(a, t, 0); a:SetActorEnableCollision(false); a:SetActorHiddenInGame(true); ticks(a, UNSEEN, false); a.SuspensionsMesh:SetComponentTickEnabled(false) -- the arms stay as the model has them: without physics the game would put them kilometres away
     unseen_by_tape(a)
-    c.muted = nil; c.hushed = nil; c.pipes = nil; c.actor = a; c.age = 0; c.fine = true; c.off = 0; c.steer = 0; c.spin = 0; log("car of " .. c.name .. ": " .. n)
-end
--- lamps: the glass of a car's lights has a switch for each kind
-local LAMPS = { "Lights_FL_Component", "Lights_FR_Component", "Lights_RL_Component", "Lights_RR_Component", "Boot_Component" }
-local LOW, HIGH, BRAKE, BACK = FName("CarLights_LowBeamIntensity"), FName("CarLights_HighBeamIntensity"), FName("CarLights_BrakeIntensity"), FName("CarLights_ReverseIntensity")
-local function lamps_of(a, part)
-    local t, o = {}, a[part]; if not ok(o) then return t end
-    for i = 0, o:GetNumMaterials() - 1 do local m = o:GetMaterial(i); if ok(m) and m:GetFName():ToString():find("Light") and m:GetClass():GetFName():ToString() == "MaterialInstanceDynamic" then t[#t + 1] = m end end; return t
-end
-local own = { value = 0 }
-local function my_lamps(pawn, now) -- what the others should see on my car
-    if now < (own.next or 0) and now > (own.next or 0) - 1 then return own.value end; own.next = now + 0.2; local id = pawn:GetFullName()
-    if own.id ~= id or not ok(own.glass) then own.id = id; own.glass = lamps_of(pawn, "Lights_FL_Component")[1]; if not own.glass then return 0 end end
-    own.value = (own.glass:K2_GetScalarParameterValue(LOW) > 0.01 and 1 or 0) + (own.glass:K2_GetScalarParameterValue(HIGH) > 0.01 and 2 or 0) + (pawn:GetGear():ToString() == "R" and 4 or 0); return own.value
-end
-local function glow(c, p, now)
-    local a = c.actor; local on = math.floor(p.lamps + 0.5); local stop, back = p.brake > 0.04, on & 4 > 0
-    if stop ~= c.stop then c.stop = stop; for _, m in ipairs(c.lamps) do m:SetScalarParameterValue(BRAKE, stop and 1 or 0) end end
-    if back ~= c.back then c.back = back; for _, m in ipairs(c.lamps) do m:SetScalarParameterValue(BACK, back and 1 or 0) end end
-    local m = c.lamps[1]; if m and now > (c.lit or 0) then c.lit = now + 0.7; local have = (m:K2_GetScalarParameterValue(LOW) > 0.01 and 1 or 0) + (m:K2_GetScalarParameterValue(HIGH) > 0.01 and 2 or 0)
-        if have ~= on & 3 and (c.tries or 0) < 6 then c.tries = (c.tries or 0) + 1; a.CarLights:ServerCycleLights(false, false) elseif have == on & 3 then c.tries = 0 end end -- the switch goes round: off, low, high
-end
-local function hanging(a) -- where the wheels are. Until the game has worked a new car out for the first time it says nonsense, kilometres away
-    local at = {}; for i = 0, 3 do local t = a:GetLocalWheelTransform(i).Translation; if math.abs(t.X) > 130 or math.abs(t.X) < 30 or math.abs(t.Y) > 220 or math.abs(t.Y) < 50 or math.abs(t.Z) > 80 then return end; at[i + 1] = { t.X, t.Y, t.Z } end; return at
-end
-local function whole(m, from) -- are all joints of this part where the car is? One that was worked out from such nonsense reaches up into the sky as a black line
-    for i = 0, m:GetNumBones() - 1 do local l = m:GetSocketLocation(m:GetBoneName(i)); if math.abs(l.X - from.X) + math.abs(l.Y - from.Y) + math.abs(l.Z - from.Z) > 900 then return false end end; return true
+    c.muted = nil; c.hushed = nil; c.deaf = nil; c.sat = nil; c.pipes = nil; c.actor = a; c.age = 0; c.fine = true; c.off = 0; c.steer = 0; c.spin = 0; log("car of " .. c.name .. ": " .. n)
 end
 local function settle(c) -- a few pictures later: everything that can be seen goes on one hinge, so that it can be turned on its wheels
-    local a = c.actor; local pivot = a.Cameras; local leave = { SuspensionsMesh = true, Cameras = true, Mass = true, BoxOverlapComponent = true, FuelTank = true, RidePickupPointF = true, RidePickupPointR = true }; local root = a:K2_GetRootComponent():GetFName():ToString()
+    local a = c.actor; local pivot = a.Cameras; local leave = { Cameras = true, Mass = true, BoxOverlapComponent = true, FuelTank = true, RidePickupPointF = true, RidePickupPointR = true }; local root = a:K2_GetRootComponent():GetFName():ToString()
     for _, e in ipairs(a:K2_GetComponentsByClass(StaticFindObject("/Script/Engine.SceneComponent"))) do
         local o = e.get and e:get() or e; local n = o:GetFName():ToString(); local up = o.AttachParent; if ok(up) and up:GetFName():ToString() == root and not leave[n] and not n:find("Niagara") then o:K2_AttachToComponent(pivot, NONE, 0, 0, 0, false) end
     end
@@ -151,14 +128,9 @@ local function settle(c) -- a few pictures later: everything that can be seen go
             rim:K2_AttachToComponent(pivot, NONE, 1, 1, 1, false); for _, k in ipairs({ "TyreMesh_", "RimBlur_", "TyreBlur_", "Disc_" }) do pcall(function() if ok(a[k .. w]) then a[k .. w]:K2_AttachToComponent(rim, NONE, 1, 1, 1, false) end end) end
             c.wheels[#c.wheels + 1] = { rim, i - 1, i % 2 == 0, i < 3 } end end
     -- the game moves these with its hidden body, not with the one you see: a caliper ended up floating beside a door
-    for _, w in ipairs(WHEELS) do local o = a["Caliper_" .. w]; if ok(o) then o:SetVisibility(false, true) end end; c.arms = a.SuspensionsMesh; if ok(c.arms) then c.arms:SetVisibility(false, false); c.arms.VisibilityBasedAnimTickOption = 0; c.arms:SetComponentTickEnabled(true) end; c.arms_at = 0; c.shown = true
-    c.pivot = pivot; c.lamps = {}; a.CarLights.bAutomaticLightsEnabled = false; for _, k in ipairs(LAMPS) do for _, m in ipairs(lamps_of(a, k)) do c.lamps[#c.lamps + 1] = m end end
+    for _, w in ipairs(WHEELS) do local o = a["Caliper_" .. w]; if ok(o) then o:SetVisibility(false, true) end end; c.shown = true
+    c.pivot = pivot; a.CarLights.bAutomaticLightsEnabled = false; lamps.take(c)
     pivot:SetAbsolute(true, true, false); a:SetActorHiddenInGame(false); try("shadow", function() life.shadow(c) end)
-end
--- Two cars, each three circles along its length. How deep they are in each other, and which way the other one is from you.
-local function keep_up(now) -- all it takes for the bodies: one look a second, and one push every few minutes. Never two in one picture
-    for _, c in pairs(others) do if c.top and ok(c.actor) then local l = c.actor:K2_GetActorLocation(); if l.Z < c.top - DEEP then
-        c.actor:SetPhysicsTransform({ Translation = { X = l.X, Y = l.Y, Z = c.top }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Scale3D = { X = 1, Y = 1, Z = 1 } }, true); c.actor:SetVelocityCMS({ X = 0, Y = 0, Z = 0 }); return end end end
 end
 local function away(c, on) -- a player who is gone for a moment: their car waits unseen, instead of being made anew
     if c.gone == on or not ok(c.actor) then return end; c.gone = on; if c.pivot then c.actor:SetActorHiddenInGame(on); c.actor:SetActorEnableCollision(not on) end; if on then life.quiet(c); try("dust off", function() dust.stop(c) end); c.p = nil; c.pos = nil; c.lie = nil; c.high = nil end
@@ -170,7 +142,7 @@ end
 local function show(c, p, dt, mine, now) -- every other picture: where they are
     c.p = nil; if c.failed then c.failed = c.failed - dt; if c.failed > 0 then return end; c.failed = nil end
     if c.actor and not ok(c.actor) then forget(c) end; if not c.actor then if now < quiet and quiet - now < 5 then return end; quiet = now + 1; spawn(c, p); if not c.actor then return end end; local a = c.actor
-    c.age = c.age + 2; if c.age < 8 then return end; if not c.soft then c.soft = true; unseen_by_tape(a); try("shape", function() empty_shape(a) end); try("thrown", function() throws_nothing(c, a) end) end; if not c.pivot then if c.age >= 40 and hanging(a) then c.good = (c.good or 0) + 1; if c.good == 15 then try("hinge", function() settle(c) end) end end; return end; away(c, false)
+    c.age = c.age + 2; if c.age < 8 then return end; if not c.soft then c.soft = true; unseen_by_tape(a); try("shape", function() empty_shape(a) end); try("thrown", function() throws_nothing(c, a) end) end; if not c.pivot then if c.age >= 40 and not c.sat then c.sat = true; try("crew", function() life.crew(a) end) end; if c.age >= 70 then try("hinge", function() settle(c) end) end; return end; away(c, false)
     local dx, dy, dz = p.x - mine.X, p.y - mine.Y, p.z - mine.Z; local far = math.sqrt(dx * dx + dy * dy + dz * dz); c.pos = { X = p.x, Y = p.y, Z = p.z }; c.far = far
     c.p = p
 end
@@ -178,8 +150,8 @@ end
 local BLACK = { R = 0, G = 0, B = 0, A = 0 }; local solid = {} -- what is no ground: the cars
 local function ground(x, y, z, what) local hit = {}; if not K:LineTraceSingle(pc, { X = x, Y = y, Z = z + 90 }, { X = x, Y = y, Z = z - 160 }, 0, false, solid, 0, hit, true, BLACK, BLACK, 0) then return nil end; local name; if what then pcall(function() local m = hit.PhysMaterial; m = m.Get and m:Get() or m; if ok(m) then name = m:GetFName():ToString() end end) end; return hit.ImpactPoint.Z, name end
 local HANG, SINK = 6.5, 2 -- a wheel hangs this much lower than it stands, cm; and tyres press into the road
-local function measure(c) -- where the wheels sit: read from the body while it falls, so they hang
-    local at = hanging(c.actor); if not at then return end; for _, q in ipairs(at) do q[3] = q[3] + HANG end
+local function measure(c) -- where the wheels sit
+    local at = require("seats")(CARS[c.car] and c.car or "CitroenXsaraWRC/CitroenXsaraWRC", c.actor); if not at then return end; for _, q in ipairs(at) do q[3] = q[3] + HANG end
     for i, w in ipairs(WHEELS) do local r = 32; pcall(function() r = c.actor["TyreMesh_" .. w].StaticMesh:GetBounds().BoxExtent.Z end); at[i][4] = r - SINK end
     c.at = at; c.up = (at[1][4] - at[1][3] + at[2][4] - at[2][3] + at[3][4] - at[3][3] + at[4][4] - at[4][3]) / 4 -- the car's own zero above the road
     for _, w in ipairs(c.wheels) do local q = at[w[2] + 1]; w[5] = { X = q[1], Y = q[2], Z = q[3] }; w[6] = q end
@@ -205,10 +177,9 @@ end
 local function lay(c, p) local l = c.lie; if l and c.state.flags % 2 == 1 then return setmetatable({ z = p.z + l[1], pitch = l[2], roll = l[3] }, { __index = p }) end; return p end -- never into p itself: the network goes on from that
 local function dress(c, now, turn_of, frame) -- close by every picture, further away and behind you less often
     local a, far = c.actor, c.far; if not c.p or not c.pivot or not ok(a) then return end; if not c.at then measure(c); if not c.at then return end end
-    if c.arms and now > c.arms_at then c.arms_at = now + 0.5; c.looked = (c.looked or 0) + 1; if c.looked > 2 and (not ok(c.arms) or whole(c.arms, c.arms:K2_GetComponentLocation())) then if ok(c.arms) then c.arms:SetComponentTickEnabled(false); c.arms:K2_AttachToComponent(c.pivot, NONE, 0, 0, 0, false); c.arms:SetVisibility(true, false) end; c.arms = nil end end -- the arms are shaped by the body up in the sky: only when they are done they come down to the car, and stay as they are
     turn_of = turn_of + c.id; local near = far < 1200 and 1 or far < (c.ahead and 6000 or 1500) and 2 or far < 12000 and 4 or 12 -- the wheels: they turn too fast to be followed
     local move = (far < (c.ahead and 25000 or 1500) or far < dust.FAR and dust.trails(c)) and 1 or far < 25000 and 2 or 4; local wheels = turn_of % near == 0; if turn_of % move ~= 0 and not wheels then return end
-    local p = M.at(c.motion, me.n and math.abs(now - me.n.t) < 0.002 and me.n.at or now); if not p then return end; if turn_of % (far < 3000 and 3 or far < 12000 and 6 or 16) == 0 or not c.lie and c.state.flags % 2 == 1 then if c.state.flags % 2 == 1 or far < 5000 and not life.read(c) then feel(c, p) end end; if c.lie and c.state.flags % 2 == 1 then life.spring(c, now - (c.sprung or now)); c.sprung = now end; p = lay(c, p)
+    local p = M.at(c.motion, me.late or me.n and math.abs(now - me.n.t) < 0.002 and me.n.at or now); if not p then return end; if turn_of % (far < 3000 and 3 or far < 12000 and 6 or 16) == 0 or not c.lie and c.state.flags % 2 == 1 then if c.state.flags % 2 == 1 or far < 5000 and not life.read(c) then feel(c, p) end end; if c.lie and c.state.flags % 2 == 1 then life.spring(c, now - (c.sprung or now)); c.sprung = now end; p = lay(c, p)
     c.pivot:K2_SetWorldLocationAndRotation({ X = p.x, Y = p.y, Z = p.z }, { Pitch = p.pitch, Yaw = p.yaw, Roll = p.roll }, false, {}, true); if far < dust.FAR then try("flakes", function() dust.follow(c, p) end) end; if not wheels then return end
     local dt = math.min(0.2, now - (c.dressed or now)); c.dressed = now; local fine = far < (c.fine and 7000 or 6000); if fine ~= c.fine then c.fine = fine; ticks(a, FINE, fine) end
     c.steer = c.steer + (p.steer - c.steer) * math.min(1, dt * 15)
@@ -218,7 +189,7 @@ local function dress(c, now, turn_of, frame) -- close by every picture, further 
             w[1]:K2_SetRelativeTransform({ Translation = w[5], Rotation = { X = x, Y = y, Z = s, W = o }, Scale3D = { X = 1, Y = 1, Z = 1 } }, false, {}, true) end end
     if turn_of % 4 == 0 or far > 1500 then try("dust", function() dust.show(c, p, far) end) end
     if not (c.muted and c.hushed) and frame % 30 < 2 then try("silence", function() life.silence(c, pc) end) end; try("fire", function() life.fire(c, p, now) end); try("sound", function() life.sound(c, p, far, dt) end)
-    if far < 30000 then try("lamps", function() glow(c, p, now) end) end
+    if far < 30000 then try("lamps", function() lamps.glow(c, p, now) end) end
 end
 
 -- ------------------------------------------------------------------ on the screen
@@ -228,18 +199,18 @@ local function rgb(c, a) return { R = c[1], G = c[2], B = c[3], A = a or 1 } end
 local function make(class, outer) return StaticConstructObject(StaticFindObject("/Script/UMG." .. class), outer) end
 local hud
 local function build_hud()
-    local w = make("UserWidget", U.GetGameInstance()); w.WidgetTree = make("WidgetTree", w); local tree = w.WidgetTree; local page = make("CanvasPanel", tree); tree.RootWidget = page; local font = StaticFindObject(FONT); local h = { w = w, text = {}, was = {}, slot = {}, box = {} }
-    local function place(x, y, wide, high, child, ax, ay) local s = page:AddChildToCanvas(child); s:SetAnchors({ Minimum = { X = ax, Y = ay or 0 }, Maximum = { X = ax, Y = ay or 0 } }); s:SetPosition({ X = x, Y = y }); s:SetSize({ X = wide, Y = high }); return s end
+    local w = make("UserWidget", U.GetGameInstance()); w.WidgetTree = make("WidgetTree", w); local tree = w.WidgetTree; local page = make("CanvasPanel", tree); tree.RootWidget = page; local font = StaticFindObject(FONT); local middle = require("wide").layer(make, tree, page); local h = { w = w, text = {}, was = {}, slot = {}, box = {} }
+    local function place(x, y, wide, high, child, ax, ay) local s = middle:AddChildToCanvas(child); s:SetAnchors({ Minimum = { X = ax, Y = ay or 0 }, Maximum = { X = ax, Y = ay or 0 } }); s:SetPosition({ X = x, Y = y }); s:SetSize({ X = wide, Y = high }); return s end
     local function box(name, x, y, wide, high, c, a, ax, ay) local b = make("Border", tree); b:SetBrushColor(rgb(c, a)); h.box[name] = b; h.slot["b" .. name] = place(x, y, wide, high, b, ax, ay) end
     local function text(name, x, y, wide, size, c, just, ax, ay) local t = make("TextBlock", tree); if ok(font) then t.Font.FontObject = font end; t.Font.Size = size; t:SetJustification(just); if name == "under" or name == "big" then t:SetShadowOffset({ X = 1.5, Y = 1.5 }); t:SetShadowColorAndOpacity(rgb(DARK, 0.9)) end; t:SetColorAndOpacity({ SpecifiedColor = rgb(c), ColorUseRule = 0 }); h.text[name] = t; h.slot[name] = place(x, y, wide, size * 2, t, ax, ay) end
     h.tags = names.build(tree, page, make, font)
-    box("panel", -440, 165, 400, 40, DARK, 0.72, 1); box("bar", -440, 165, 400, 4, RED, 1, 1); text("title", -426, 171, 180, 17, WHITE, 0, 1); text("clock", -186, 171, 134, 17, WHITE, 2, 1)
-    for i = 1, 4 do box("dot" .. i, -426, 218 + (i - 1) * 32, 5, 22, COLOUR[i], 1, 1); text("name" .. i, -412, 212 + (i - 1) * 32, 170, 16, WHITE, 0, 1); text("part" .. i, -246, 214 + (i - 1) * 32, 104, 14, GREY, 2, 1); text("gap" .. i, -136, 212 + (i - 1) * 32, 84, 16, WHITE, 2, 1) end
+    box("panel", -330, 165, 290, 30, DARK, 0.66, 1); box("bar", -330, 165, 290, 3, RED, 1, 1); text("title", -320, 170, 130, 12, WHITE, 0, 1); text("clock", -150, 170, 100, 12, WHITE, 2, 1)
+    for i = 1, 4 do local y = 196 + (i - 1) * 23; box("dot" .. i, -320, y + 3, 4, 16, COLOUR[i], 1, 1); text("name" .. i, -311, y, 126, 11, WHITE, 0, 1); text("part" .. i, -188, y + 1, 74, 10, GREY, 2, 1); text("gap" .. i, -112, y, 62, 11, WHITE, 2, 1) end; require("mirror").build(make, tree, place)
     text("big", -400, 190, 800, 90, WHITE, 1, 0.5); text("under", -400, 350, 800, 20, WHITE, 1, 0.5); w:AddToViewport(-1); w:SetVisibility(3); h.vis = 3; h.next = 0; return h
 end
 local function put(name, s, c) local k = s .. (c and table.concat(c, ",") or ""); if hud.was[name] == k then return end; hud.was[name] = k; hud.text[name]:SetText(FText(s)); if c then hud.text[name]:SetColorAndOpacity({ SpecifiedColor = rgb(c), ColorUseRule = 0 }) end end
 local function seen(o, name, on) local k = "v" .. name; if hud.was[k] ~= on then hud.was[k] = on; o:SetVisibility(on and 3 or 1) end end
-local function clock(s) return string.format("%d:%04.1f", s // 60, s % 60) end
+local function clock(s) s = math.floor(s * 10 + 0.5) / 10; return string.format("%d:%04.1f", s // 60, s % 60) end -- rounded first: never 0:60.0
 
 -- ------------------------------------------------------------------ the race
 local LEAD, GAP, race, my_go, done, hold, begin, wants = 1200, 900, nil, 0, -1, nil, 0, false -- the grid: first car 12 m before the line, 9 m between cars, left and right in turn (Bridge.cs has the same)
@@ -249,7 +220,7 @@ local counting = false -- the last five seconds before the start
 local told, told_by
 local splits = {} -- the time at the end of each sector, in seconds since GO
 local function part(t, k) if not t[k] or t[k] <= 0 then return nil end; if k == 1 then return t[1] end; return t[k - 1] and t[k - 1] > 0 and t[k] - t[k - 1] or nil end -- the time of one sector alone
-local function lap(s) return s >= 60 and string.format("%d:%04.1f", s // 60, s % 60) or string.format("%.1f", s) end
+local function lap(s) s = math.floor(s * 10 + 0.5) / 10; return s >= 60 and string.format("%d:%04.1f", s // 60, s % 60) or string.format("%.1f", s) end
 local function chime(name) pcall(function() local e = StaticFindObject("/Game/Events/Ui/Race/" .. name .. "." .. name); if ok(e) then Snd:PlayEvent2D(pc, e, true) end end) end
 local flash, flash_until, flash_colour = "", 0, WHITE
 local function game_clock(now)
@@ -350,7 +321,7 @@ local function standing() -- all players, best first
 end
 local function panel(now)
     local rows = standing()
-    if hud.count ~= #rows then hud.count = #rows; hud.slot.bpanel:SetSize({ X = 400, Y = 52 + #rows * 32 }) end
+    if hud.count ~= #rows then hud.count = #rows; hud.slot.bpanel:SetSize({ X = 290, Y = 37 + #rows * 23 }) end
     local wait = my_go - now; local running = app.phase == 1 or app.phase == 2; put("title", app.phase == 3 and "RESULTS" or running and (loop and loop.laps > 1 and "LAP " .. math.floor(math.max(1, math.min(loop.laps, (me.s - line) // loop.long + 1))) .. "/" .. loop.laps or "PLAYERS") or "WARM-UP", WHITE); put("clock", done >= 0 and clock(done / 1000) or running and wait <= 0 and clock(-wait) or "", done >= 0 and GREEN or WHITE)
     for i = 1, 4 do local r = rows[i]; seen(hud.box["dot" .. i], "dot" .. i, r ~= nil); if r then
             local d = r.s and (r.s - me.s) / 100; local g = r.fin >= 0 and clock(r.fin / 1000) or r.me and "you" or not d and "not here" or string.format("%+d m", math.floor(d + 0.5)); put("name" .. i, i .. "  " .. r.name, r.me and AMBER or WHITE); local last, k; for j = 1, 6 do local t = part(r.splits, j); if t then last = t; k = j end end; put("part" .. i, app.phase ~= 0 and last and (loop and loop.laps > 1 and "L" .. math.min(loop.laps, k * loop.per) or "S" .. k) .. "  " .. lap(last) or ""); put("gap" .. i, g, r.s and WHITE or GREY)
@@ -365,8 +336,12 @@ local function panel(now)
     else put("big", ""); put("under", app.phase == 0 and app.note or app.phase == 3 and (app.host and "Press F9 for another race" or "The host can start another race") or "", WHITE) end
 end
 local frame = 0
+local still = nil -- since when you stand
+local function stands(now) -- the results are no use over the windscreen of somebody who still drives: they come after a second of standing, and go when the car rolls again
+    local v2 = me.n and me.n.vx ^ 2 + me.n.vy ^ 2 or 0; if v2 > 300 ^ 2 then still = nil elseif v2 < 80 ^ 2 and not still then still = now end; if still and now < still then still = now end; return still ~= nil and now - still >= 1
+end
 local function draw(now, pawn)
-    local paused = G:IsGamePaused(pc); local sheet = not paused and (app.phase == 3 or F.home); local vis = (paused or sheet) and 1 or 3; if hud.vis ~= vis then hud.vis = vis; hud.w:SetVisibility(vis) end; if not sheet then F.hide() end; if paused then return end
+    local paused = G:IsGamePaused(pc); local sheet = not paused and (F.home or app.phase == 3 and stands(now)); local vis = (paused or sheet) and 1 or 3; if hud.vis ~= vis then hud.vis = vis; hud.w:SetVisibility(vis) end; if not sheet then F.hide() end; try("mirror", function() require("mirror").step(pawn, U.GetWorld(), vis == 3 and menu.mirror()) end); if paused then return end
     if sheet then if now >= hud.next or now < hud.next - 1 then hud.next = now + 0.2; F.show(pc, standing(), math.min(6, #marks - 1), stage, app.phase == 3 and (app.host and "Press F9 for another race" or "The host can start another race") or "Waiting for the others", columns()) end; return end
     if now >= hud.next or now < hud.next - 1 then hud.next = now + 0.1; panel(now) end
     life.rank(others, now); dust.thin = menu.thin(); if frame % 10 == 0 then local e = pc.PlayerCameraManager; dust.order(others, e:GetCameraLocation(), e:GetCameraRotation().Yaw, me.n) end; names.show(hud.tags, others, pc, now, menu.tags(), COLOUR, function(c) return (c.state.s or 0) > (me.s or 0) end)
@@ -379,7 +354,7 @@ local turns, pushed, in_menu = 0, nil, false
 local cost, count = 0, 0
 local parked, pose -- pose: what the others were last told about my car. parked: since when the cars wait unseen: a restart takes the race away for a moment, and making all cars anew just then crashed the game
 local free_road
-local function leave(keep) pcall(N.stop); if free_road then pcall(free_road, false) end; pcall(F.close); contact.stop(); if not keep then F.reset() end; pcall(count_off); pcall(clock_back); pcall(function() if locked then lock(false) end end); locked = false; if active then active = false; log(string.format("off. It took %.2f ms per picture", cost / math.max(1, count) * 1000)); cost = 0; count = 0 end; if keep then parked = parked or last; for _, o in pairs(others) do pcall(away, o, true) end else parked = nil; for _, o in pairs(others) do pcall(away, o, true) end end; if hud then pcall(function() if ok(hud.w) then hud.w:RemoveFromParent() end end); hud = nil end; if keep then return end; hold = nil; race = nil; me = {}; course.put(nil); told = nil end
+local function leave(keep) pcall(N.stop); if free_road then pcall(free_road, false) end; pcall(F.close); contact.stop(); if not keep then F.reset() end; pcall(count_off); pcall(clock_back); pcall(function() if locked then lock(false) end end); locked = false; if active then active = false; log(string.format("off. It took %.2f ms per picture", cost / math.max(1, count) * 1000)); cost = 0; count = 0 end; if keep then parked = parked or last; for _, o in pairs(others) do pcall(away, o, true) end else parked = nil; for _, o in pairs(others) do pcall(away, o, true) end end; if hud then require("mirror").stop(); pcall(function() if ok(hud.w) then hud.w:RemoveFromParent() end end); hud = nil end; if keep then return end; hold = nil; race = nil; me = {}; course.put(nil); told = nil end
 -- On a circuit the game puts a car back that is 50 m from the road, or has gone 200 m the wrong way. It takes the pit lane for the road until the car has left it by its proper exit, and so took cars away that were driving on the track. Off in our races, the game's own again afterwards
 local FREE, kept = { "RespawnDistanceThreshold", "WrongDirectionDistanceM", "RespawnDistanceThresholdInfo", "PitlaneRespawnDistanceThresholdInfo" }, nil -- the last two: from where on it warns of it
 function free_road(on)
@@ -387,9 +362,13 @@ function free_road(on)
     local o = pc.BC_RespawnRaceComponent; if not ok(o) or kept and ok(kept.o) and kept.o:GetAddress() == o:GetAddress() and o[FREE[1]] > 1e5 then return end; local k = { o = o }; for i, n in ipairs(FREE) do k[i] = o[n] end; if #k < #FREE or k[1] > 1e5 then return end; for _, n in ipairs(FREE) do o[n] = 1000000 end; kept = k; log("the game no longer puts cars back on this circuit")
 end
 local WATCH, turn, found = { "BC_RaceEventFreePractice_C", "FSM_PlayerDrivingClient_C", "PlayerStartSequenceManager", "PlayerRacePenaltyComponent" }, 0, {}; local missed = {} -- going through the game's objects takes time: one kind each time, in turn
+local grace = 0
 local function look(w, now) -- now and then: are we in a race of ours?
     local name = w:GetFName():ToString(); if name ~= world then world = name; pose = nil; home = nil; others = {}; parked = nil; hud = nil; tape.clear(); road = {}; loop = nil; stage = ""; found = {}; leave(); in_menu = menu.world(name) end
     local want = app and app.on and menu.ours() and now - in_at < 3 and not name:find("^MainMenu") and K:IsStandalone(w); if want then turn = turn % #WATCH + 1; local k = WATCH[turn]; local o = live(k); if o or missed[k] then found[k] = o or false end; missed[k] = not o; want = found[WATCH[1]] and found[WATCH[2]] end; -- missing once can be chance, twice is true
+    -- In the pause menu the game takes some of this away, and back from it all is looked for anew: the race goes on meanwhile, and the others are still to be seen
+    local paused = G:IsGamePaused(pc); if active and paused then grace = now + 3 end; local stay = active and app and app.on and now - in_at < 3 and now < grace and grace - now <= 3 and not tape.playing(now); if stay then quiet = math.max(quiet, now + 1) end -- but no car is made just now: this may be a restart
+    if stay and (not want or not ok(pc.Pawn)) then return end
     if not want then if active then leave(app and app.on) elseif parked and not tape.playing(now) and (not (app and app.on) or now - parked > 40 and not G:IsGamePaused(pc) or now < parked) then leave() end; return end
     local pawn = pc.Pawn; local kind = ok(pawn) and pawn:GetClass():GetFullName():match("/Game/Data/Vehicles/([^%.]+)%.") or nil; if not kind then if active then leave(true) end; return end
     local dir, n = kind:match("^([^/]+)/BC_(.+)$"); car = dir and dir .. "/" .. n or ""
@@ -401,13 +380,12 @@ local function look(w, now) -- now and then: are we in a race of ours?
     if not hud then hud = build_hud() end; if not active then active = true; parked = nil; local l = pawn:K2_GetActorLocation(); local f = pose and pose[1]; local first = not home; home = home or { l.X, l.Y }; if first or not f or at_home(l) and math.abs(f[1] - l.X) + math.abs(f[2] - l.Y) + math.abs(f[3] - l.Z) > 1000 then course.put(nil); fresh = true; mend = now + 1 end; quiet = math.max(quiet, now + 1); for _, o in ipairs(FindAllOf("RaceEventRaceSettingsFreePracticeComponent") or {}) do if ok(o) and not o:GetFullName():find("Default__") then o:SetShouldSaveToLocalLeaderboard(false); o:SetTimeUploadAllowed(false) end end; log("on: " .. stage .. " in " .. car) end
 end
 local function step()
-    frame = frame + 1; if not active then try("loading", function() loading.step(frame, menu.ours(), link .. "../loading/") end) end; if not ok(pc) then pc = U.GetPlayerController(); if not ok(pc) then return end end; local now = G:GetRealTimeSeconds(pc); local dt = math.min(0.1, now - last); if dt < 0 then in_at = now; me = {} elseif dt == 0 then return end; last = now
+    frame = frame + 1; if not active then try("loading", function() loading.step(frame, menu.ours(), link .. "../loading/") end) end; if not ok(pc) then pc = U.GetPlayerController(); if not ok(pc) then return end end; local now = G:GetRealTimeSeconds(pc); local dt = math.min(0.1, now - last); if dt < 0 then in_at = now; me = {}; back_at = 0; held = nil; flash_until = 0; grace = 0 elseif dt == 0 then return end; last = now
     try("app", function() read_app(now) end); if now >= slow or now < slow - 1 then slow = now + (in_menu and 0.1 or 0.25); if not try("look", function() pc = U.GetPlayerController(); local w = U.GetWorld(); if ok(pc) and ok(w) then look(w, now) end end) then return end end
     if in_menu then try("menu", function() menu.step(frame) end) end
     if not ok(pc) then return end
-    if frame % 60 == 0 and not G:IsGamePaused(pc) then try("bodies", function() keep_up(now) end) end
     if not active or not app then wants = false; if now - last_tell > 0.1 or now < last_tell then last_tell = now; try("tell", function()
-        if parked and G:IsGamePaused(pc) then parked = now end; if parked and pose and app and now >= parked and now - parked < 40 then tell(now, true, begin, race or 0, done, stage, car, pose[1], pose[2], pose[3], pose[4]) else tell(now, false, begin, 0, -1, "", "", ZERO) end end) end; if tape.playing(now) then if parked then parked = now end; dust.thin = menu.thin(); try("replay", function() if frame % 10 == 0 then local e = pc.PlayerCameraManager; dust.order(others, e:GetCameraLocation(), e:GetCameraRotation().Yaw) end; tape.step(others, now, dt, pc, HANDS); if ok(pc.Pawn) then dust.guard(others, pc.Pawn:K2_GetActorLocation()); dust.clear(pc.Pawn) end end) end; return end -- in the pause menu, a replay and a restart, and until the game is back from it: the car stands there for the others, and the race is still ours
+        if parked and G:IsGamePaused(pc) then parked = now end; if parked and pose and app and now >= parked and now - parked < 40 then tell(now, true, begin, race or 0, done, stage, car, pose[1], pose[2], pose[3], pose[4]) else tell(now, false, begin, 0, -1, "", "", ZERO) end end) end; if tape.playing(now) then if parked then parked = now end; dust.thin = menu.thin(); require("late").after(pc, now, function() try("replay", function() if not ok(pc) then return end; if frame % 10 == 0 then local e = pc.PlayerCameraManager; dust.order(others, e:GetCameraLocation(), e:GetCameraRotation().Yaw) end; tape.step(others, now, dt, pc, HANDS); if ok(pc.Pawn) then dust.guard(others, pc.Pawn:K2_GetActorLocation()); dust.clear(pc.Pawn) end end) end) end; return end -- in the pause menu, a replay and a restart, and until the game is back from it: the car stands there for the others, and the race is still ours
     local pawn = pc.Pawn; if not ok(pawn) then return end; local paused = G:IsGamePaused(pc); local l = sample(pawn, now, paused); if not me.s then return end
     if wants then wants = false; if app.host then begin = begin + 1 end end
     try("big clock", function() big_clock(now) end)
@@ -415,18 +393,20 @@ local function step()
     turns = turns + 1; local pushing = turns % 2 == 0
     try("race", function() run_race(pawn, now, l, pushing); passed(now); me.car = car; local _; _, me.to_go = F.step(done, me.s, math.sqrt(me.n.vx ^ 2 + me.n.vy ^ 2), now) end)
     if not paused then try("contact", function() contact.step(pawn, me.n, others, now, dt, hold ~= nil or now < back_at - 1.5) end) end -- before the others are told, so that they hear of a hit at once
-    if now - last_tell >= 0.0155 or now < last_tell then last_tell = now; local n = me.n; local live, steer = life.NOTHING, 0; try("my wheels", function() live, steer = life.mine(pawn, n, now, dust.mine(pawn, now)) end)
-        local pedals = pawn:GetControlsStatus(); local lamps = 0; try("my lamps", function() lamps = my_lamps(pawn, now) end); try("tell", function() local e = n.e; local f = { n.x - n.rx * e, n.y - n.ry * e, n.z - n.vz * e, n.pitch, n.yaw - n.yr * e, n.roll, n.vx, n.vy, n.vz, n.ax, n.ay, n.yr, steer, me.s, pawn:GetRPMS(), pedals.gas, pedals.Brake, lamps, splits[1] or -1, splits[2] or -1, splits[3] or -1, splits[4] or -1, splits[5] or -1, splits[6] or -1 }; tell(now, true, begin, race or 0, done, stage, car, f, scars.read(pawn, now), F.home, live); for i = 7, 12 do f[i] = 0 end; f[16] = 0; f[17] = 0; pose = { f, scars.read(pawn, now), F.home, live } end) end
+    if now - last_tell >= 0.0155 or now < last_tell then last_tell = now >= last_tell and now - last_tell < 0.03 and last_tell + 0.0155 or now; local n = me.n; --[[ 64 times a second at most, counted on from the last time: counted from now it was every other picture only, at 70 to 120 pictures a second ]] local live, steer = life.NOTHING, 0; try("my wheels", function() live, steer = life.mine(pawn, n, now, dust.mine(pawn, now)) end)
+        local pedals = pawn:GetControlsStatus(); local lit = 0; try("my lamps", function() lit = lamps.mine(pawn, pedals.Brake, now) end); local hurt; try("my damage", function() hurt = scars.read(pawn, now) end); try("tell", function() local e = n.e; local f = { n.x - n.rx * e, n.y - n.ry * e, n.z - n.vz * e, n.pitch, n.yaw - n.yr * e, n.roll, n.vx, n.vy, n.vz, n.ax, n.ay, n.yr, steer, me.s, pawn:GetRPMS(), pedals.gas, pedals.Brake, lit, splits[1] or -1, splits[2] or -1, splits[3] or -1, splits[4] or -1, splits[5] or -1, splits[6] or -1 }; tell(now, true, begin, race or 0, done, stage, car, f, hurt, F.home, live); for i = 7, 12 do f[i] = 0 end; f[16] = 0; f[17] = 0; pose = { f, hurt, F.home, live } end) end
     if frame % 3 == 0 and not paused then try("respawn", function() respawn(pawn, now) end) end
     try("cars", function()
-        if pushing then local dt = math.min(0.2, now - (pushed or now)); pushed = now; local here_now = {}; for _, c in ipairs(app.cars) do if c.used == 2 then
+        if pushing then local dt = math.min(0.2, now - (pushed or now)); pushed = now; local here_now = {}; for _, c in ipairs(app.cars) do if c.used == 2 then try("player " .. c.id, function()
                 here_now[c.id] = true; local o = others[c.id]; if o and o.car ~= c.car then spare = spare + 1; others["spare" .. spare] = o; others[c.id] = nil; o = nil end; if not o then o = left_over(c) or { car = c.car, motion = M.new(), wheels = {} }; o.id = c.id; others[c.id] = o end
-                o.name = c.name; o.slot = c.slot; o.state = c.state; M.push(o.motion, c.state, me.n.at); local p = M.at(o.motion, me.n.at); if p then o.heard = now; show(o, p, dt, l, now); if o.pivot and (o.damage ~= c.damage or o.scarred ~= o.actor) then o.damage = c.damage; o.scarred = o.actor; try("damage", function() scars.show(o, c.damage) end) end else here_now[c.id] = nil end end end
-        for id, o in pairs(others) do if not here_now[id] then away(o, true) end end end
+                o.name = c.name; o.slot = c.slot; o.state = c.state; M.push(o.motion, c.state, me.n.at); local p = M.at(o.motion, me.n.at); if p then o.heard = now; show(o, p, dt, l, now); if o.pivot and (o.damage ~= c.damage or o.scarred ~= o.actor) then o.damage = c.damage; o.scarred = o.actor; try("damage", function() scars.show(o, c.damage) end) end else here_now[c.id] = nil end end) end end -- one car that fails must not stop the others
+        for id, o in pairs(others) do if not here_now[id] then try("away", function() away(o, true) end) end end end
         if turns % 60 == 1 then solid = { pawn }; for _, o in pairs(others) do if ok(o.actor) then solid[#solid + 1] = o.actor end end end
         if turns % 10 == 3 and not paused then try("my dust", function() dust.world = pc; dust.look(pawn, now) end); try("my ground", function() life.listen(pawn, now) end) end
         if turns % 6 == 0 then local r = pc.PlayerCameraManager:GetCameraRotation(); local x, y = math.cos(math.rad(r.Yaw)), math.sin(math.rad(r.Yaw)); for _, o in pairs(others) do o.ahead = o.pos and (o.pos.X - l.X) * x + (o.pos.Y - l.Y) * y > 0 end end
-        for _, o in pairs(others) do dress(o, now, turns, frame) end; try("flakes", function() dust.guard(others, l) end); if not paused then tape.record(others, now, me.n.e) end
+        local n, turn_of, pic = me.n, turns, frame; require("late").after(pc, now, function() -- once your own car has moved
+            if not ok(pawn) then return end; local l2 = pawn:K2_GetActorLocation(); me.late = n.at + (paused and 0 or require("late").step(n, l2.X, l2.Y, dt))
+            for _, o in pairs(others) do try("car", function() dress(o, now, turn_of, pic) end) end; try("flakes", function() dust.guard(others, l2) end); if not paused then try("record", function() tape.record(others, now, me.late - now) end) end; me.late = nil end)
     end)
     try("screen", function() if hud and ok(hud.w) then draw(now, pawn) end end)
 end
