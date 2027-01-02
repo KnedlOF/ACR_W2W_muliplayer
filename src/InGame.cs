@@ -19,7 +19,7 @@ namespace W2W
     {
         [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
         [System.Runtime.InteropServices.DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
-        public readonly Server Server; public readonly Client Client; public readonly List<Bot> Bots = new List<Bot>(); readonly Bridge _b; readonly Thread _t; volatile bool _stop; volatile FromGame _g; string _kind = ""; double _on = -1e9; uint _key; bool _first = true;
+        public readonly Server Server; public readonly Client Client; public IDisposable Line; /* through Steam: a SteamHost or a SteamGuest */ public readonly List<Bot> Bots = new List<Bot>(); readonly Bridge _b; readonly Thread _t; volatile bool _stop; volatile FromGame _g; string _kind = ""; double _on = -1e9; uint _key; bool _first = true;
         public FromGame Game { get { return _b.GameThere ? _g : null; } }
         public Session(Bridge b, Server server, Client client) { _b = b; Server = server; Client = client; _t = Safe.Thread(Run); }
         /// <summary>kind: "" drives by itself, "bad" over a bad line, "echo" repeats the host's own drive, "echobad" both.</summary>
@@ -52,7 +52,7 @@ namespace W2W
             }
             timeEndPeriod(1);
         }
-        public void Dispose() { _stop = true; _t.Join(500); foreach (var x in Bots) x.Dispose(); Client.Dispose(); if (Server != null) Server.Dispose(); _b.Clear(); }
+        public void Dispose() { _stop = true; _t.Join(500); foreach (var x in Bots) x.Dispose(); Client.Dispose(); if (Server != null) Server.Dispose(); if (Line != null) Line.Dispose(); _b.Clear(); }
     }
 
     /// <summary>What the host sends to the others, in one line: the code, the port and every address this PC has.</summary>
@@ -69,6 +69,12 @@ namespace W2W
                 else if (w.Length == 5 && w.All(c => c < 128 && char.IsLetterOrDigit(c))) code = w.ToUpperInvariant();
             }
             return code != null && hosts.Count > 0;
+        }
+        /// <summary>A code without an address: the race is found through Steam. From the clipboard only with the mod's name before it, any word of five letters would do otherwise.</summary>
+        public static string Alone(string s, bool named)
+        {
+            var w = (s ?? "").Length > 100 ? new string[0] : (s ?? "").Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries); if (w.Length == 3 && w[0].ToUpperInvariant() == "ACR" && w[1].ToUpperInvariant() == "W2W") w = new[] { w[2] }; else if (named) return null;
+            return w.Length == 1 && w[0].Length == 5 && w[0].All(c => c < 128 && char.IsLetterOrDigit(c)) ? w[0].ToUpperInvariant() : null;
         }
         /// <summary>This PC's addresses. A virtual network such as Tailscale is among them. The ones with a way out come first.</summary>
         public static List<string> Addresses()
@@ -179,11 +185,12 @@ namespace W2W
 
     public static class InGame
     {
+        public static ISteam Steam = new SteamApi(); static volatile List<Found> _races; static volatile bool _searching; static volatile string _list = ""; static int _called;
         static string _dir; static Bridge _b; static volatile Session _s; static string _said = "", _last = "", _invite = "", _found = "", _at = ""; static int _bots; static bool _public; static bool _connecting, _started; static readonly Pad _pad = new Pad(); static volatile string _new = ""; public static string News = "https://raw.githubusercontent.com/KnedlOF/ACR_W2W_muliplayer/main/version.txt"; /* "": don't ask */
         public static void Start(string net)
         {
             if (_started) return; _started = true; _dir = Path.GetFullPath(Path.Combine(net, "..", "link")); Levels.Paks = Path.GetFullPath(Path.Combine(net, "..\\..\\..\\..\\..\\..", "Content", "Paks")); /* from acr\Binaries\Win64\ue4ss\Mods\ACR W2W\net */ Directory.CreateDirectory(_dir); foreach (var f in new[] { "cmd.txt", "cmd.tmp", "ui.txt" }) File.Delete(Path.Combine(_dir, f));
-            _b = new Bridge(_dir); _pad.Start(_dir); if (News != "") Safe.Thread(() => _new = Update.Newer(Update.Ask(News))); AppDomain.CurrentDomain.ProcessExit += (o, e) => { var s = _s; if (s != null) { s.Client.Goodbye(); if (s.Server != null) s.Server.Goodbye(); } }; Safe.Thread(Run);
+            _b = new Bridge(_dir); _pad.Start(_dir); if (News != "") Safe.Thread(() => _new = Update.Newer(Update.Ask(News))); AppDomain.CurrentDomain.ProcessExit += (o, e) => { var s = _s; if (s != null) { s.Client.Goodbye(); if (s.Server != null) s.Server.Goodbye(); if (s.Line != null) Thread.Sleep(50); } }; Safe.Thread(Run);
         }
         public static void Stop() { End(); _pad.Stop(); _b.Dispose(); _started = false; }
         static void Run()
@@ -195,6 +202,7 @@ namespace W2W
                 {
                     var f = Path.Combine(_dir, "cmd.txt"); if (File.Exists(f)) { var l = File.ReadAllLines(f, Encoding.UTF8); File.Delete(f); next = 0; foreach (var x in l) try { Do(x.Split('|')); } catch (Exception) { } } // one order that fails must not take the others with it
                     var s = _s; if (s != null && s.Client.Error != "") { var e = s.Client.Error; End(); _said = e; }
+                    var call = Steam.Invited(); if (call != 0) { _called++; if (_s != null) _said = "Leave this race first, then accept the invitation again"; else Enter(call, "", Steam.Name); next = 0; }
                     if (Clock.Ms > next) { next = Clock.Ms + 200; Show(); }
                 }
                 catch (Exception) { } // a file in use, or anything else: next time
@@ -204,13 +212,18 @@ namespace W2W
         static void End() { var s = _s; _s = null; _bots = 0; _public = false; if (s != null) s.Dispose(); }
         static void Do(string[] a)
         {
-            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note" && a[0] != "stage" && a[0] != "go" && a[0] != "pad" && a[0] != "thin" && a[0] != "have" && a[0] != "level") _said = "";
+            Func<int, string> at = i => a.Length > i ? a[i] : ""; int n; int.TryParse(at(1), out n); var v = _s == null ? null : _s.Server; if (a[0] != "note" && a[0] != "stage" && a[0] != "go" && a[0] != "pad" && a[0] != "thin" && a[0] != "have" && a[0] != "level" && a[0] != "list" && a[0] != "warm") _said = "";
             switch (a[0])
             {
-                case "host": if (_s == null) Host(at(1)); break;
+                case "host": if (_s == null) Host(at(1), at(2)); break; // the third word: public or private through Steam, nothing without it
+                case "warm": Steam.Warm(); break; // the page is open
+                case "list": Search(); break;
+                case "enter": { ulong id; if (_s == null && ulong.TryParse(at(1), out id)) Enter(id, "", at(2)); } break; // a race from the list
+                case "open": { var h = _s == null ? null : _s.Line as SteamHost; if (h != null) h.Open = n == 1; } break;
+                case "invite": { var h = _s == null ? null : _s.Line as SteamHost; if (h == null || !h.Invite()) _said = h != null && h.State == "wait" ? "Steam is still opening the race. Try again in a moment" : "Steam's window doesn't open over the game. Copy the code for the others instead"; } break;
                 case "join": if (_s == null) Join(at(2) != "" ? at(2) : Clip(null), at(1)); break;
                 case "leave": End(); break;
-                case "look": { string code; List<string> at_; int port; _found = Invitation.Read(Clip(null), out code, out at_, out port) ? string.Join(",", at_) + (port == Wire.Port ? "" : ":" + port) + "|" + code : ""; } break; // an invitation in the clipboard fills in the join page
+                case "look": { string code; List<string> at_; int port; _found = Invitation.Read(Clip(null), out code, out at_, out port) ? string.Join(",", at_) + (port == Wire.Port ? "" : ":" + port) + "|" + code : Invitation.Alone(Clip(null), true) != null ? "|" + Invitation.Alone(Clip(null), true) : ""; } break; // an invitation in the clipboard fills in the join page
                 case "public": if (v != null) { _public = n == 1; if (_public && (v.Public == "" || v.Public == "?")) v.AskPublic(); } break;
                 case "order": if (v != null) v.Order = Math.Max(0, Math.Min(2, n)); break;
                 case "up": if (v != null) v.Up(n); break;
@@ -223,25 +236,26 @@ namespace W2W
                 case "laps": if (v != null) v.Laps = Lobby.Lap(n); break;
                 case "pad": _pad.Want(); break; // the menu can use a controller now; it asks again every few seconds
                 case "press": { int ms; if (!int.TryParse(at(2), out ms)) ms = 120; _pad.Press(at(1), ms); } break; // as if a button on a controller was pressed, for trying it out without one
-                case "copy": if (v != null) { Clip(_public && v.Public.Contains(".") ? _invite.Replace("ACR W2W " + v.Code + " ", "ACR W2W " + v.Code + " " + v.Public + ",") : _invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
+                case "copy": if (v != null) { var h = _s.Line as SteamHost; Clip(h != null && h.State == "yes" && !_public ? "ACR W2W " + v.Code : _public && v.Public.Contains(".") ? _invite.Replace("ACR W2W " + v.Code + " ", "ACR W2W " + v.Code + " " + v.Public + ",") : _invite); _said = "The invitation is copied. Paste it into a message to the others"; } break;
                 case "auto": if (v != null) v.Auto = n == 1; break;
                 case "gap": if (v != null) v.Gap = Math.Max(0, Math.Min(120, n)); break;
                 case "bots": if (v != null) { for (int i = 0; i < 100 && !_s.Client.Connected; i++) Thread.Sleep(10); /* the host has the first seat */ _bots = Math.Max(0, Math.Min(3, n)); _s.SetBots(_bots, at(2) == "bad" || at(2) == "echo" || at(2) == "echobad" ? at(2) : ""); } break;
                 case "start": if (v != null) { var w = v.Waiting(); if (w != "") _said = w; else v.Start(); } break;
             }
         }
-        static void Host(string name)
+        static void Host(string name, string how)
         {
             for (int port = Wire.Port; port < Wire.Port + 10; port++) try
                 {
-                    var v = new Server(port, Wire.Code()); _at = string.Join(",", Invitation.Addresses().Take(4)) + (v.Port == Wire.Port ? "" : ":" + v.Port); _invite = Invitation.Make(v.Code, v.Port, Invitation.Addresses()); _s = new Session(_b, v, new Client(new IPEndPoint(IPAddress.Loopback, v.Port), v.Code, Text.Name(name))); return;
+                    var v = new Server(port, Wire.Code()); _at = string.Join(",", Invitation.Addresses().Take(4)) + (v.Port == Wire.Port ? "" : ":" + v.Port); _invite = Invitation.Make(v.Code, v.Port, Invitation.Addresses()); _s = new Session(_b, v, new Client(new IPEndPoint(IPAddress.Loopback, v.Port), v.Code, Text.Name(name))); if (Steam.Ready && (how == "public" || how == "private")) { var c = _s.Client; _s.Line = new SteamHost(Steam, v, () => c.Now(), name, how == "public"); } return;
                 }
                 catch (SocketException) { }
             _said = "No free port for the race. Is another program hosting one?";
         }
         static void Join(string invitation, string name)
         {
-            string code; List<string> hosts; int port; if (!Invitation.Read(invitation, out code, out hosts, out port)) { _said = "That isn't right yet. The IP address looks like 192.168.1.20, the code is 5 letters or digits. The host sees both on this page"; return; }
+            string code; List<string> hosts; int port; var alone = Invitation.Alone(invitation, false); if (alone != null && Steam.Ready) { Enter(0, alone, name); return; }
+            if (!Invitation.Read(invitation, out code, out hosts, out port)) { _said = "That isn't right yet. The IP address looks like 192.168.1.20, the code is 5 letters or digits. The host sees both on this page"; return; }
             _connecting = true; try
             {
                 try { Show(); } catch (IOException) { } /* the game is just reading it: joining goes on all the same */ foreach (var h in hosts)
@@ -254,6 +268,26 @@ namespace W2W
             }
             finally { _connecting = false; }
         }
+        /// <summary>Into a race through Steam. lobby 0: the one with this code.</summary>
+        static void Enter(ulong lobby, string code, string name)
+        {
+            if (!Steam.Ready) { _said = "Steam doesn't answer. Is it running?"; return; } SteamGuest g = null; _connecting = true; _said = ""; try
+            {
+                try { Show(); } catch (IOException) { } var all = new List<ulong> { lobby }; if (lobby == 0) { Steam.Warm(); all = Steam.Find("code", SteamHost.Lock(code)); if (all == null) { _said = "Steam doesn't answer. Try again in a moment"; return; } if (all.Count == 0) { _said = "No race with this code. Is it right, and is the race still open?"; return; } }
+                foreach (var l in all.Take(3))
+                {
+                    g = new SteamGuest(Steam, l, code); if (g.Error != "") { _said = g.Error; g.Dispose(); g = null; continue; }
+                    var c = new Client(g.At, g.Code, Text.Name(name)); var end = Clock.Ms + 8000; while (Clock.Ms < end && !c.Connected && c.Error == "") Thread.Sleep(20);
+                    if (c.Connected) { _said = ""; _s = new Session(_b, null, c) { Line = g }; g = null; return; } _said = c.Error != "" ? c.Error : "The host doesn't answer. Try again"; c.Dispose(); g.Dispose(); g = null;
+                }
+            }
+            finally { if (g != null) g.Dispose(); _connecting = false; }
+        }
+        static void Search()
+        {
+            if (_searching) return; if (!Steam.Ready) { _list = "no"; return; } _searching = true; if (_races == null) _list = "busy";
+            Safe.Thread(() => { try { Steam.Warm(); var r = Found.All(Steam); if (r != null) _races = r; _list = r == null ? "no" : "ok"; } catch (Exception) { _list = "no"; } finally { _searching = false; } });
+        }
         /// <summary>The clipboard: puts s there, or with null gives what is there. It only works from a thread of its own.</summary>
         static string Clip(string s)
         {
@@ -262,9 +296,11 @@ namespace W2W
         static string One(string s) { return s.Replace("|", " ").Replace("\r", "").Replace("\n", " "); }
         static void Show()
         {
-            var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\n" + (_found == "" ? "" : "found|" + _found + "\n") + (_new == "" ? "" : "new|" + _new + "\n"));
+            var t = new StringBuilder(); var s = _s; t.Append("state|" + (_connecting ? "connecting" : s == null ? "off" : s.Server != null ? "host" : "guest") + "\nsaid|" + One(_said) + "\nsteam|" + (Steam.Ready ? 1 : 0) + "\ncalled|" + _called + "\n" + (_list == "" ? "" : "list|" + _list + "\n") + (_found == "" ? "" : "found|" + _found + "\n") + (_new == "" ? "" : "new|" + _new + "\n"));
+            var races = _races; if (s == null && races != null) foreach (var r in races) t.Append("r|" + r.Id + "|" + r.Name + "|" + r.Players + "|" + r.Most + "|" + (r.Ping < 0 ? -1 : (r.Ping + 2) / 5 * 5) + "|" + (r.Racing ? 1 : 0) + "|" + (r.Same ? 1 : 0) + "|" + r.Laps + "|" + r.Stage + "|" + One(r.Title) + "\n");
             if (s != null)
             {
+                var line = s.Line as SteamHost; if (line != null) t.Append("online|" + line.State + "\nopen|" + (line.Open ? 1 : 0) + "\n");
                 var l = s.Client.Now(); var v = s.Server; t.Append("note|" + One(l.Phase == Phase.Lobby || s.Client.Lost ? s.Note() : l.Phase == Phase.Results ? "Finished" : "A race is on") + "\n"); if (v != null) t.Append("code|" + v.Code + "\nat|" + _at + "\nauto|" + (v.Auto ? 1 : 0) + "\ngap|" + (int)v.Gap + "\norder|" + v.Order + "\npub|" + (_public ? v.Public : "") + "\nport|" + v.Port + "\nbots|" + _bots + "\n");
                 foreach (var p in l.Players.OrderBy(p => p.Slot)) t.Append("p|" + One(p.Name) + "|" + (int)(Math.Round(p.Ping / 5) * 5) + "|" + (p.OnStage ? One(p.Stage) : "") + "|" + (p.Id == s.Client.Id ? 1 : 0) + "|" + p.Id + "|" + p.Has + "\n"); if (l.Stage != "") t.Append("stage|" + l.Stage + "\ntitle|" + One(l.Title) + "\nmetres|" + l.Metres + "\n"); if (l.Weather != "") t.Append("weather|" + l.Weather + "\n"); if (l.Seq != 0) t.Append("ready|" + (l.Ready ? 1 : 0) + "\nthin|" + (l.Thin ? 1 : 0) + "\nlaps|" + l.Laps + "\n");
             }
